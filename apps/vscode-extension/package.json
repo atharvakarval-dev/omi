@@ -1,0 +1,63 @@
+{
+  "name": "@omi/vscode-extension",
+  "displayName": "Omi Engineering Memory",
+  "description": "Capture opt-in editor context alongside Omi engineering notes.",
+  "version": "0.1.0",
+  "publisher": "omi",
+  "engines": {
+    "vscode": "^1.95.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "omi.configure",
+        "title": "Omi: Configure Connection"
+      },
+      {
+        "command": "omi.connectRepository",
+        "title": "Omi: Index and Connect Repository"
+      },
+      {
+        "command": "omi.startMeeting",
+        "title": "Omi: Start Meeting Context"
+      },
+      {
+        "command": "omi.stopMeeting",
+        "title": "Omi: Stop Meeting Context"
+      }
+    ],
+    "configuration": {
+      "title": "Omi",
+      "properties": {
+        "omi.apiUrl": {
+          "type": "string",
+          "default": "http://127.0.0.1:4000",
+          "description": "Omi API base URL."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "lint": "prettier --check src",
+    "test": "vitest run src"
+  },
+  "dependencies": {
+    "@omi/contracts": "workspace:*",
+    "@omi/local-agent": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.0",
+    "@types/vscode": "^1.95.0",
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.12"
+  }
+}

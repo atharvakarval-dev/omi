@@ -1,0 +1,42 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: omi
+      POSTGRES_USER: omi
+      POSTGRES_PASSWORD: omi_local_only
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - omi-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U omi -d omi"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    command:
+      [
+        "redis-server",
+        "--appendonly",
+        "yes",
+        "--requirepass",
+        "omi_redis_local_only",
+      ]
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - omi-redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "omi_redis_local_only", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  omi-postgres:
+  omi-redis:

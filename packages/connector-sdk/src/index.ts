@@ -1,0 +1,16 @@
+export type {
+  Connector,
+  ConnectorContext,
+  ConnectorLogger,
+  ConnectorManifest,
+  ConnectorCategory,
+  Disposable,
+  IDEConnector,
+  IDEContextSnapshot,
+  RepositoryConnector,
+  RepositorySnapshot,
+  TranscriptionProvider,
+  VisionProvider,
+  EmbeddingProvider,
+  ReasoningProvider,
+} from "@omi/contracts";

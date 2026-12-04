@@ -1,0 +1,27 @@
+{
+  "name": "@omi/frontend",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "tsc -b \u0026\u0026 vite build",
+    "typecheck": "tsc -b --pretty false",
+    "lint": "prettier --check src",
+    "test": "vitest run src --passWithNoTests"
+  },
+  "dependencies": {
+    "@omi/contracts": "workspace:*",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "zod": "^4.1.12"
+  },
+  "devDependencies": {
+    "@types/react": "^19.2.7",
+    "@types/react-dom": "^19.2.3",
+    "@vitejs/plugin-react": "^5.1.1",
+    "typescript": "^5.9.3",
+    "vite": "^8.4.1",
+    "vitest": "^4.0.8"
+  },
+  "type": "module"
+}
