@@ -1,5 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import type { SessionTimelineEvent } from "@omi/contracts";
+import type {
+  OCRJob,
+  SessionTimelineEvent,
+  VisualEvidence,
+} from "@omi/contracts";
+import type { AutomaticScreenCaptureStatus } from "@omi/capture-sdk";
 import { AudioCapture, type AudioRef } from "./audio-capture";
 
 type DesktopSession = {
@@ -22,6 +27,25 @@ export function DesktopControls() {
   const [events, setEvents] = useState<readonly SessionTimelineEvent[]>([]);
   const [sources, setSources] = useState<readonly DesktopSource[]>([]);
   const [sourceId, setSourceId] = useState("");
+  const [screenMonitor, setScreenMonitor] =
+    useState<AutomaticScreenCaptureStatus>({
+      state: "idle",
+      capturesInSession: 0,
+    });
+  const [captureIntervalMs, setCaptureIntervalMs] = useState(2000);
+  const [captureThreshold, setCaptureThreshold] = useState(55);
+  const [visualRuntime, setVisualRuntime] = useState<{
+    available: boolean;
+    detail: string;
+  } | null>(null);
+  const [visualJobs, setVisualJobs] = useState<readonly OCRJob[]>([]);
+  const [visualEvidence, setVisualEvidence] = useState<
+    readonly VisualEvidence[]
+  >([]);
+  const [screenshotPreview, setScreenshotPreview] = useState<{
+    evidenceId: string;
+    url: string;
+  }>();
   const [agentState, setAgentState] = useState("starting");
   const [modelLabel, setModelLabel] = useState("Checking local model…");
   const [ramLabel, setRamLabel] = useState("");
@@ -93,6 +117,7 @@ export function DesktopControls() {
       );
       if (status.session)
         setEvents(await desktop.getTimeline(status.session.id));
+      setScreenMonitor(await desktop.getScreenMonitorStatus());
       const targetSession = status.session ?? selectedSession.current;
       if (targetSession) {
         const transcription = await desktop
@@ -101,6 +126,11 @@ export function DesktopControls() {
         setAudioJobs(transcription.jobs as typeof audioJobs);
         setTranscripts(transcription.segments as typeof transcripts);
         setTranscriptRevisions(transcription.revisions);
+        const visual = await desktop
+          .getVisualSession(targetSession.id)
+          .catch(() => ({ jobs: [], evidence: [] }));
+        setVisualJobs(visual.jobs);
+        setVisualEvidence(visual.evidence);
       }
       setDiskBytes((await desktop.getDiskUsage()).bytes);
     } catch (e) {
@@ -121,6 +151,15 @@ export function DesktopControls() {
           detail: "Local transcription status is unavailable.",
         }),
       );
+    void desktop
+      .getVisualRuntime()
+      .then(setVisualRuntime)
+      .catch(() =>
+        setVisualRuntime({
+          available: false,
+          detail: "Configure a local Tesseract executable to enable OCR.",
+        }),
+      );
     void navigator.mediaDevices
       ?.enumerateDevices()
       .then((devices) =>
@@ -136,6 +175,21 @@ export function DesktopControls() {
     () => desktop?.onStopRequested(() => stopHandler.current()),
     [desktop],
   );
+  useEffect(() => {
+    if (!desktop) return;
+    const unsubscribeStatus = desktop.onScreenCaptureStatus(setScreenMonitor);
+    const unsubscribeError = desktop.onCaptureError(setError);
+    return () => {
+      unsubscribeStatus();
+      unsubscribeError();
+    };
+  }, [desktop]);
+  useEffect(() => {
+    const current = screenshotPreview;
+    return () => {
+      if (current) URL.revokeObjectURL(current.url);
+    };
+  }, [screenshotPreview]);
   useEffect(() => {
     if (session && desktop)
       void desktop
@@ -164,6 +218,8 @@ export function DesktopControls() {
       setAudioJobs([]);
       setTranscripts([]);
       setTranscriptRevisions([]);
+      setVisualJobs([]);
+      setVisualEvidence([]);
       liveSubmitted.current = 0;
       livePromises.current = [];
       setError(undefined);
@@ -174,6 +230,7 @@ export function DesktopControls() {
   };
   const stop = async () => {
     try {
+      await desktop.stopScreenMonitor().catch(() => undefined);
       await audioCapture.current?.stop();
       const refs = audioRefsRef.current;
       await Promise.allSettled(livePromises.current);
@@ -335,6 +392,45 @@ export function DesktopControls() {
       setError(e instanceof Error ? e.message : "Screenshot capture failed.");
     }
   };
+  const startScreenCapture = async () => {
+    if (!sourceId) {
+      setError("Choose the screen or window that Omi may monitor first.");
+      return;
+    }
+    try {
+      const status = await desktop.startScreenMonitor(
+        sourceId,
+        captureIntervalMs,
+        captureThreshold,
+      );
+      setScreenMonitor(status);
+      setError(undefined);
+    } catch (e) {
+      setError(
+        e instanceof Error
+          ? e.message
+          : "Automatic screen capture could not start.",
+      );
+    }
+  };
+  const viewScreenshot = async (item: VisualEvidence) => {
+    try {
+      const bytes = await desktop.readArtifact(item.artifactId);
+      const imageBytes = Uint8Array.from(bytes).buffer;
+      const url = URL.createObjectURL(
+        new Blob([imageBytes], { type: "image/png" }),
+      );
+      setScreenshotPreview({ evidenceId: item.id, url });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not load screenshot.");
+    }
+  };
+  const refreshVisualSession = async () => {
+    if (!session) return;
+    const data = await desktop.getVisualSession(session.id);
+    setVisualJobs(data.jobs);
+    setVisualEvidence(data.evidence);
+  };
   return (
     <section className="panel desktopPanel">
       <div className="panelHeader">
@@ -483,11 +579,92 @@ export function DesktopControls() {
                         </option>
                       ))}
                     </select>
-                    <button
-                      className="button primary"
-                      onClick={() => void capture()}
-                    >
-                      Capture once
+                    <label>
+                      Sample every
+                      <select
+                        className="textInput"
+                        value={captureIntervalMs}
+                        onChange={(e) =>
+                          setCaptureIntervalMs(Number(e.target.value))
+                        }
+                        aria-label="Automatic screenshot sampling frequency"
+                      >
+                        <option value={1000}>1 second</option>
+                        <option value={2000}>2 seconds</option>
+                        <option value={5000}>5 seconds</option>
+                        <option value={10000}>10 seconds</option>
+                      </select>
+                    </label>
+                    <label>
+                      Capture sensitivity {captureThreshold}
+                      <input
+                        type="range"
+                        min={20}
+                        max={90}
+                        step={5}
+                        value={captureThreshold}
+                        onChange={(e) =>
+                          setCaptureThreshold(Number(e.target.value))
+                        }
+                        aria-label="Screenshot capture threshold"
+                      />
+                    </label>
+                    {screenMonitor.state === "monitoring" ? (
+                      <>
+                        <button
+                          className="button"
+                          onClick={() =>
+                            void desktop
+                              .pauseScreenMonitor()
+                              .then(setScreenMonitor)
+                          }
+                        >
+                          Pause screen capture
+                        </button>
+                        <button
+                          className="button"
+                          onClick={() =>
+                            void desktop
+                              .stopScreenMonitor()
+                              .then(setScreenMonitor)
+                          }
+                        >
+                          Stop screen capture
+                        </button>
+                      </>
+                    ) : screenMonitor.state === "paused" ? (
+                      <>
+                        <button
+                          className="button primary"
+                          onClick={() =>
+                            void desktop
+                              .resumeScreenMonitor()
+                              .then(setScreenMonitor)
+                          }
+                        >
+                          Resume screen capture
+                        </button>
+                        <button
+                          className="button"
+                          onClick={() =>
+                            void desktop
+                              .stopScreenMonitor()
+                              .then(setScreenMonitor)
+                          }
+                        >
+                          Stop screen capture
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        className="button primary"
+                        onClick={() => void startScreenCapture()}
+                      >
+                        Enable automatic screenshots
+                      </button>
+                    )}
+                    <button className="button" onClick={() => void capture()}>
+                      Bookmark screenshot
                     </button>
                   </>
                 )}
@@ -513,6 +690,16 @@ export function DesktopControls() {
                 · microphone {Math.round(audioLevels.microphone * 100)}% ·
                 system {Math.round(audioLevels.system_audio * 100)}% ·{" "}
                 {audioRefs.length} saved audio chunks
+                {screenMonitor.state !== "idle" && (
+                  <span className="screenCaptureIndicator">
+                    {" "}
+                    · {screenMonitor.state.replaceAll("-", " ")}
+                    {screenMonitor.source
+                      ? ` · ${screenMonitor.source.name}`
+                      : ""}
+                    {` · ${screenMonitor.capturesInSession} candidates`}
+                  </span>
+                )}
               </div>
               <div className="timelineList">
                 {events.map((event) => (
@@ -541,6 +728,99 @@ export function DesktopControls() {
               ? `available · ${audioRuntime.model ?? "configured model"}`
               : (audioRuntime?.detail ?? "checking runtime…")}
           </div>
+          <div className="desktopStatus">
+            Local OCR: {visualRuntime?.available ? "available" : "unavailable"}
+            {visualRuntime?.detail ? ` · ${visualRuntime.detail}` : ""}
+          </div>
+          {visualJobs.length > 0 && (
+            <div className="timelineList">
+              {visualJobs.map((job) => (
+                <article className="timelineEvent" key={job.id}>
+                  <strong>Screenshot OCR {job.status}</strong>
+                  {job.error && <small>{job.error}</small>}
+                  {(job.status === "failed" || job.status === "deferred") && (
+                    <button
+                      className="button"
+                      onClick={() =>
+                        void desktop.retryOcr(job.id).then(refreshVisualSession)
+                      }
+                    >
+                      Retry OCR
+                    </button>
+                  )}
+                  {(job.status === "queued" || job.status === "running") && (
+                    <button
+                      className="button"
+                      onClick={() =>
+                        void desktop
+                          .cancelOcr(job.id)
+                          .then(refreshVisualSession)
+                      }
+                    >
+                      Cancel OCR
+                    </button>
+                  )}
+                </article>
+              ))}
+            </div>
+          )}
+          {visualEvidence.length > 0 && (
+            <div className="visualEvidenceList">
+              <h3>Significant screenshots</h3>
+              {visualEvidence.map((item) => (
+                <article className="timelineEvent visualEvidence" key={item.id}>
+                  <div className="visualEvidenceHeading">
+                    <strong>
+                      {item.source.windowTitle ?? item.source.sourceName}
+                    </strong>
+                    <span>
+                      {item.significanceScore}/100 · {item.processingStatus}
+                    </span>
+                  </div>
+                  <small>
+                    {item.captureReason.replaceAll("_", " ")} ·{" "}
+                    {item.sessionOffsetMs} ms · {item.repositoryMatches.length}{" "}
+                    repository candidates
+                  </small>
+                  <button
+                    className="button"
+                    onClick={() => void viewScreenshot(item)}
+                  >
+                    View screenshot
+                  </button>
+                  {screenshotPreview?.evidenceId === item.id && (
+                    <img
+                      className="screenshotPreview"
+                      src={screenshotPreview.url}
+                      alt={`Captured screen: ${item.source.sourceName}`}
+                    />
+                  )}
+                  {item.extractedText && (
+                    <details>
+                      <summary>Extracted screen text</summary>
+                      <p className="visualExtractedText">
+                        {item.extractedText}
+                      </p>
+                    </details>
+                  )}
+                  {item.repositoryMatches.length > 0 && (
+                    <ul className="visualMatches">
+                      {item.repositoryMatches.map((match) => (
+                        <li key={match.id}>
+                          <strong>{match.relativePath}</strong>
+                          {match.symbolName ? ` · ${match.symbolName}` : ""}
+                          {match.startLine ? ` · line ${match.startLine}` : ""}
+                          <small>
+                            {`Snapshot ${match.snapshotId.slice(0, 8)} · ${Math.round(match.retrievalScore * 100)} retrieval score · inferred from OCR text`}
+                          </small>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </article>
+              ))}
+            </div>
+          )}
           {session.status !== "recording" &&
             audioRefs.length > 0 &&
             audioJobs.length === 0 && (

@@ -1,6 +1,9 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type { SessionTimelineEvent } from "@omi/contracts";
-import type { CaptureSource } from "@omi/capture-sdk";
+import type {
+  AutomaticScreenCaptureStatus,
+  CaptureSource,
+} from "@omi/capture-sdk";
 
 const desktopApi = {
   getStatus: () => ipcRenderer.invoke("desktop:status"),
@@ -34,6 +37,44 @@ const desktopApi = {
       "desktop:capture-screen",
       sourceId,
     ) as Promise<SessionTimelineEvent | null>,
+  startScreenMonitor: (
+    sourceId: string,
+    sampleIntervalMs: number,
+    significanceThreshold: number,
+  ) =>
+    ipcRenderer.invoke(
+      "desktop:screen-monitor-start",
+      sourceId,
+      sampleIntervalMs,
+      significanceThreshold,
+    ),
+  pauseScreenMonitor: () => ipcRenderer.invoke("desktop:screen-monitor-pause"),
+  resumeScreenMonitor: () =>
+    ipcRenderer.invoke("desktop:screen-monitor-resume"),
+  stopScreenMonitor: () => ipcRenderer.invoke("desktop:screen-monitor-stop"),
+  getScreenMonitorStatus: () =>
+    ipcRenderer.invoke("desktop:screen-monitor-status"),
+  onScreenCaptureStatus: (
+    listener: (status: AutomaticScreenCaptureStatus) => void,
+  ) => {
+    const callback = (
+      _event: Electron.IpcRendererEvent,
+      status: AutomaticScreenCaptureStatus,
+    ) => listener(status);
+    ipcRenderer.on("desktop:screen-status", callback);
+    return () => ipcRenderer.removeListener("desktop:screen-status", callback);
+  },
+  onCaptureError: (listener: (message: string) => void) => {
+    const callback = (_event: Electron.IpcRendererEvent, message: string) =>
+      listener(message);
+    ipcRenderer.on("desktop:capture-error", callback);
+    return () => ipcRenderer.removeListener("desktop:capture-error", callback);
+  },
+  getVisualRuntime: () => ipcRenderer.invoke("desktop:visual-runtime"),
+  getVisualSession: (sessionId: string) =>
+    ipcRenderer.invoke("desktop:visual-session", sessionId),
+  retryOcr: (jobId: string) => ipcRenderer.invoke("desktop:ocr-retry", jobId),
+  cancelOcr: (jobId: string) => ipcRenderer.invoke("desktop:ocr-cancel", jobId),
   getDiskUsage: () => ipcRenderer.invoke("desktop:disk-usage"),
   requestAudioConsent: (source: "microphone" | "system_audio") =>
     ipcRenderer.invoke("desktop:audio-consent", source),

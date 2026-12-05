@@ -55,6 +55,34 @@ export interface ManualScreenshotCapture {
   capture(sourceId: string, sessionId: string): Promise<SessionTimelineEvent>;
 }
 
+export interface AutomaticScreenCaptureConfiguration {
+  readonly sourceId: string;
+  readonly sampleIntervalMs: number;
+  readonly significanceThreshold: number;
+  readonly minimumVisualDifference: number;
+  readonly cooldownMs: number;
+  readonly maxScreenshotsPerSession: number;
+}
+export interface AutomaticScreenCaptureStatus {
+  readonly state: "idle" | "monitoring" | "paused" | "source-unavailable";
+  readonly source?: Omit<CaptureSource, "thumbnailDataUrl">;
+  readonly sampleIntervalMs?: number;
+  readonly lastCaptureOffsetMs?: number;
+  readonly capturesInSession: number;
+  readonly message?: string;
+}
+export interface AutomaticScreenCapture {
+  start(
+    sessionId: string,
+    configuration: AutomaticScreenCaptureConfiguration,
+  ): Promise<AutomaticScreenCaptureStatus>;
+  pause(sessionId: string): Promise<AutomaticScreenCaptureStatus>;
+  resume(sessionId: string): Promise<AutomaticScreenCaptureStatus>;
+  stop(sessionId: string): Promise<AutomaticScreenCaptureStatus>;
+  status(sessionId: string): Promise<AutomaticScreenCaptureStatus>;
+  bookmark(sessionId: string): Promise<SessionTimelineEvent>;
+}
+
 export interface AudioCaptureConfiguration {
   readonly microphoneDeviceId?: string;
   readonly systemAudio: boolean;

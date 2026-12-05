@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { OllamaProvider, LlamaCppProvider } from "@omi/ai-providers";
 import {
   IntelligenceEngine,
@@ -10,10 +11,12 @@ import {
   TranscriptionEngine,
   WhisperCppProvider,
 } from "@omi/transcription-engine";
+import { VisualEngine, TesseractCliProvider } from "@omi/visual-engine";
 import {
   RepositoryEngine,
   defaultRepositoryDatabasePath,
 } from "@omi/repository-engine";
+import { mapVisualTextToRepositories } from "./visual-mapping";
 
 export function createIntelligenceRuntime(
   databasePath = defaultRepositoryDatabasePath(),
@@ -78,11 +81,129 @@ export function createIntelligenceRuntime(
     {
       estimatedMemoryBytes: whisperMemoryMb * 1024 * 1024,
       beforeInference: async (signal) => {
-        if (providerId !== "ollama" || allowRemote) return;
-        const installed = await provider.discoverModels(signal);
-        for (const model of installed)
-          if (/^qwen3\.5:/i.test(model.id))
-            await intelligence.unload(model.id, signal);
+        // Only unload Omi's configured Ollama model. Do not affect unrelated
+        // models that another application may be using in the same daemon.
+        if (provider.id === "ollama" && process.env.OMI_MODEL_ID)
+          await provider.unload(process.env.OMI_MODEL_ID, signal);
+      },
+    },
+  );
+  const configuredOcrMemoryMb = Number.parseInt(
+    process.env.OMI_OCR_MEMORY_MB ?? "512",
+    10,
+  );
+  const ocrMemoryMb =
+    Number.isSafeInteger(configuredOcrMemoryMb) &&
+    configuredOcrMemoryMb >= 128 &&
+    configuredOcrMemoryMb <= 16_384
+      ? configuredOcrMemoryMb
+      : 512;
+  const configuredOcrPending = Number.parseInt(
+    process.env.OMI_OCR_MAX_PENDING ?? "40",
+    10,
+  );
+  const ocrMaxPending =
+    Number.isSafeInteger(configuredOcrPending) &&
+    configuredOcrPending >= 1 &&
+    configuredOcrPending <= 1000
+      ? configuredOcrPending
+      : 40;
+  const visual = new VisualEngine(
+    repositories.getDatabase().getDb(),
+    scheduler,
+    new TesseractCliProvider(),
+    (artifactId) => artifactStore?.get(artifactId)?.localPath,
+    {
+      estimatedMemoryBytes: ocrMemoryMb * 1024 ** 2,
+      maxPendingPerSession: ocrMaxPending,
+      mapRepositoryText: (evidenceId, text) =>
+        mapVisualTextToRepositories(
+          repositories.getDatabase(),
+          evidenceId,
+          text,
+        ),
+      onSignificant: async (evidence) => {
+        const db = repositories.getDatabase().getDb();
+        db.exec("BEGIN IMMEDIATE");
+        try {
+          const rows = db
+            .prepare(
+              "SELECT event_json FROM timeline_events WHERE session_id=?",
+            )
+            .all(evidence.sessionId) as { event_json: string }[];
+          const hasScreenshotEvent = rows.some((row) => {
+            try {
+              const event = JSON.parse(row.event_json) as {
+                type?: string;
+                artifactId?: string;
+              };
+              return (
+                event.type === "screen.screenshot" &&
+                event.artifactId === evidence.artifactId
+              );
+            } catch {
+              return false;
+            }
+          });
+          const occurredAt = new Date().toISOString();
+          const sequence = Number(
+            (
+              db
+                .prepare(
+                  "SELECT COALESCE(MAX(sequence),-1)+1 AS value FROM timeline_events WHERE session_id=?",
+                )
+                .get(evidence.sessionId) as { value: number }
+            ).value,
+          );
+          const event = {
+            schemaVersion: "1.0",
+            id: randomUUID(),
+            sessionId: evidence.sessionId,
+            source: "screen" as const,
+            type: hasScreenshotEvent
+              ? evidence.processingStatus === "failed"
+                ? "visual.ocr.failed"
+                : "visual.ocr.completed"
+              : "screen.screenshot",
+            occurredAt,
+            sessionOffsetMs: evidence.sessionOffsetMs,
+            sequence,
+            artifactId: evidence.artifactId,
+            payload: {
+              visualEvidence: evidence,
+              captureReason: evidence.captureReason,
+              significanceScore: evidence.significanceScore,
+              imageHash: evidence.imageHash,
+              localOnly: true,
+            },
+          };
+          db.prepare(
+            "INSERT INTO timeline_events(id,session_id,sequence,event_json) VALUES(?,?,?,?)",
+          ).run(event.id, evidence.sessionId, sequence, JSON.stringify(event));
+          db.exec("COMMIT");
+        } catch (error) {
+          db.exec("ROLLBACK");
+          throw error;
+        }
+      },
+      deleteCandidateArtifact: async (artifactId) => {
+        if (!artifactStore) return;
+        const rows = repositories
+          .getDatabase()
+          .getDb()
+          .prepare("SELECT event_json FROM timeline_events")
+          .all() as { event_json: string }[];
+        const referenced = rows.some((row) => {
+          try {
+            return (
+              (JSON.parse(row.event_json) as { artifactId?: unknown })
+                .artifactId === artifactId
+            );
+          } catch {
+            return false;
+          }
+        });
+        if (!referenced) await artifactStore.delete(artifactId);
       },
     },
   );
@@ -93,11 +214,12 @@ export function createIntelligenceRuntime(
     store,
     jobs,
     transcription,
+    visual,
     artifactStore,
     async close() {
       await transcription.close();
+      await visual.close();
       await scheduler.dispose();
-      await intelligence.unload().catch(() => undefined);
       artifactStore?.close();
       repositories.close();
     },

@@ -22,11 +22,16 @@ import {
   AudioCaptureEventSchema,
   AudioChunkSchema,
   AudioTrackSchema,
+  VisualEvidenceSchema,
+  type ScreenCaptureEvent,
+  type VisualEvidence,
   type SessionTimelineEvent,
 } from "@omi/contracts";
 import { profileHardware } from "@omi/model-runtime";
+import { differenceHashFromBgra, scoreScreenshot } from "@omi/visual-engine";
 import { AgentManager } from "./agent-manager";
 import { DesktopSessionStore } from "./session-store";
+import { ScreenMonitor, type ScreenFrame } from "./screen-monitor";
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -54,6 +59,7 @@ let quitWaitTimer: NodeJS.Timeout | undefined;
 let agent: AgentManager;
 let sessions: DesktopSessionStore;
 let artifacts: LocalArtifactStore;
+let screenMonitor: ScreenMonitor;
 
 async function main(): Promise<void> {
   await app.whenReady();
@@ -173,7 +179,10 @@ async function main(): Promise<void> {
     event.preventDefault();
     shutdownStarted = true;
     quitting = true;
-    if (audioActive) {
+    const screenActive = ["monitoring", "paused"].includes(
+      screenMonitor?.status().state ?? "idle",
+    );
+    if (audioActive || screenActive) {
       windowRef?.webContents.send("desktop:stop-requested");
       quitWaitTimer = setTimeout(() => {
         audioActive = false;
@@ -271,9 +280,30 @@ function createWindow(): void {
 }
 
 function createTray(): void {
-  tray = new Tray(recordingTrayIcon(audioActive));
-  tray.setToolTip("Omi Engineering Memory");
-  tray.setContextMenu(
+  tray = new Tray(recordingTrayIcon(isCaptureActive()));
+  updateCaptureIndicator();
+  tray.on("double-click", () => windowRef?.show());
+}
+
+function isCaptureActive(): boolean {
+  return audioActive || screenMonitor?.status().state === "monitoring";
+}
+function captureStatusLabel(): string {
+  if (audioActive) return "● AUDIO RECORDING";
+  const status = screenMonitor?.status().state;
+  if (status === "monitoring") return "● SCREEN CAPTURE";
+  if (status === "paused") return "SCREEN CAPTURE PAUSED";
+  return "Capture is off";
+}
+function updateCaptureIndicator(): void {
+  const active = isCaptureActive();
+  tray?.setImage(recordingTrayIcon(active));
+  tray?.setToolTip(
+    active
+      ? `Omi Engineering Memory — ${audioActive ? "AUDIO RECORDING" : "SCREEN CAPTURE"}`
+      : "Omi Engineering Memory",
+  );
+  tray?.setContextMenu(
     Menu.buildFromTemplate([
       { label: "Open Omi", click: () => windowRef?.show() },
       {
@@ -285,10 +315,7 @@ function createTray(): void {
           } else sessions.start("Engineering session");
         },
       },
-      {
-        label: audioActive ? "● AUDIO RECORDING" : "Audio capture is off",
-        enabled: false,
-      },
+      { label: captureStatusLabel(), enabled: false },
       { type: "separator" },
       {
         label: "Quit Omi",
@@ -299,10 +326,57 @@ function createTray(): void {
       },
     ]),
   );
-  tray.on("double-click", () => windowRef?.show());
 }
 
 function registerHandlers(dataDirectory: string): void {
+  screenMonitor = new ScreenMonitor({
+    readSource: async (sourceId, kind, thumbnailSize) => {
+      const sources = await desktopCapturer.getSources({
+        types: [kind],
+        thumbnailSize,
+        fetchWindowIcons: false,
+      });
+      const source = sources.find((item) => item.id === sourceId);
+      if (!source) return undefined;
+      return {
+        id: source.id,
+        name: source.name,
+        kind,
+        image: source.thumbnail,
+      } satisfies ScreenFrame;
+    },
+    activeIdeFile: (sessionId) => {
+      const events = sessions.timeline(sessionId);
+      for (let index = events.length - 1; index >= 0; index--) {
+        const event = events[index]!;
+        if (event.type !== "ide.context.changed") continue;
+        const file = event.payload.activeFile;
+        return typeof file === "string" ? file : "";
+      }
+      return "";
+    },
+    recordEvent: (captureEvent: ScreenCaptureEvent) => {
+      const occurredAt = captureEvent.occurredAt;
+      sessions.record({
+        schemaVersion: "1.0",
+        id: randomUUID(),
+        sessionId: captureEvent.sessionId,
+        source: "screen",
+        type: `screen.capture.${captureEvent.event}`,
+        occurredAt,
+        sessionOffsetMs: captureEvent.sessionOffsetMs,
+        sequence: sessions.timeline(captureEvent.sessionId).length,
+        payload: { screenCaptureEvent: captureEvent, localOnly: true },
+      });
+    },
+    persistCandidate: persistAutomaticScreenshot,
+    onStatus: (status) => {
+      updateCaptureIndicator();
+      windowRef?.webContents.send("desktop:screen-status", status);
+    },
+    onError: (message) =>
+      windowRef?.webContents.send("desktop:capture-error", message),
+  });
   ipcMain.handle("desktop:status", async () => ({
     agent: agent.status(),
     session: sessions.active() ?? null,
@@ -316,7 +390,11 @@ function registerHandlers(dataDirectory: string): void {
   ipcMain.handle("desktop:session-start", (_event, title: unknown) =>
     sessions.start(typeof title === "string" ? title : ""),
   );
-  ipcMain.handle("desktop:session-stop", () => sessions.stop() ?? null);
+  ipcMain.handle("desktop:session-stop", async () => {
+    const active = sessions.active();
+    if (active) await screenMonitor.stopAndWait(active.id);
+    return sessions.stop() ?? null;
+  });
   ipcMain.handle("desktop:audio-consent", async (_event, source: unknown) => {
     if (!sessions.active())
       throw new Error("Start an Omi session before recording audio.");
@@ -365,9 +443,9 @@ function registerHandlers(dataDirectory: string): void {
   });
   ipcMain.handle("desktop:audio-state", (_event, active: unknown) => {
     audioActive = active === true;
-    tray?.setImage(recordingTrayIcon(audioActive));
+    updateCaptureIndicator();
     tray?.setToolTip(
-      audioActive
+      isCaptureActive()
         ? "Omi Engineering Memory — AUDIO RECORDING"
         : "Omi Engineering Memory",
     );
@@ -376,7 +454,7 @@ function registerHandlers(dataDirectory: string): void {
         Menu.buildFromTemplate([
           { label: "Open Omi", click: () => windowRef?.show() },
           {
-            label: audioActive ? "● AUDIO RECORDING" : "Audio capture is off",
+            label: captureStatusLabel(),
             enabled: false,
           },
           {
@@ -398,6 +476,7 @@ function registerHandlers(dataDirectory: string): void {
           },
         ]),
       );
+    updateCaptureIndicator();
     return audioActive;
   });
   ipcMain.handle("desktop:audio-lifecycle", (_event, input: unknown) => {
@@ -410,6 +489,7 @@ function registerHandlers(dataDirectory: string): void {
       source?: unknown;
       message?: unknown;
       offsetMs?: unknown;
+      gapDurationMs?: unknown;
     };
     const active = sessions.active();
     if (
@@ -436,6 +516,11 @@ function registerHandlers(dataDirectory: string): void {
           : Math.max(0, Date.now() - Date.parse(active.startedAt)),
       ...(typeof data.message === "string"
         ? { message: data.message.slice(0, 500) }
+        : {}),
+      ...(typeof data.gapDurationMs === "number" &&
+      Number.isSafeInteger(data.gapDurationMs) &&
+      data.gapDurationMs > 0
+        ? { gapDurationMs: Math.min(data.gapDurationMs, 60_000) }
         : {}),
     });
     const track =
@@ -467,6 +552,9 @@ function registerHandlers(dataDirectory: string): void {
       payload: {
         ...(audioEvent.trackId ? { trackId: audioEvent.trackId } : {}),
         ...(audioEvent.message ? { message: audioEvent.message } : {}),
+        ...(audioEvent.gapDurationMs
+          ? { gapDurationMs: audioEvent.gapDurationMs }
+          : {}),
         ...(track ? { track } : {}),
       },
     });
@@ -618,6 +706,91 @@ function registerHandlers(dataDirectory: string): void {
     return sessions.timeline(sessionId);
   });
   ipcMain.handle(
+    "desktop:screen-monitor-start",
+    async (
+      _event,
+      sourceId: unknown,
+      intervalMs: unknown,
+      threshold: unknown,
+    ) => {
+      const session = sessions.active();
+      if (!session)
+        throw new Error("Start a session before enabling screen capture.");
+      if (
+        typeof sourceId !== "string" ||
+        sourceId.length > 256 ||
+        !Number.isSafeInteger(intervalMs) ||
+        !Number.isSafeInteger(threshold)
+      )
+        throw new Error("Invalid automatic capture settings.");
+      const kind = sourceId.startsWith("screen:") ? "screen" : "window";
+      const available = await desktopCapturer.getSources({
+        types: [kind],
+        thumbnailSize: { width: 0, height: 0 },
+        fetchWindowIcons: false,
+      });
+      const selected = available.find((source) => source.id === sourceId);
+      if (!selected)
+        throw new Error("Choose an available screen or window first.");
+      const consent = await dialog.showMessageBox(windowRef!, {
+        type: "question",
+        buttons: ["Allow automatic capture", "Cancel"],
+        defaultId: 1,
+        cancelId: 1,
+        title: "Allow automatic screen capture?",
+        message: `Omi will sample only “${selected.name}” at the selected interval. It discards routine frames, saves significant screenshots on this device, and may run local OCR. You can pause or stop capture at any time.`,
+      });
+      if (consent.response !== 0) return screenMonitor.status();
+      return screenMonitor.start(
+        { id: session.id, startedAt: session.startedAt },
+        {
+          sourceId,
+          sampleIntervalMs: intervalMs as number,
+          significanceThreshold: threshold as number,
+          minimumVisualDifference: 2,
+          cooldownMs: 15_000,
+          maxScreenshotsPerSession: 300,
+        },
+      );
+    },
+  );
+  ipcMain.handle("desktop:screen-monitor-pause", () => {
+    const session = sessions.active();
+    if (!session) throw new Error("No active session is recording.");
+    return screenMonitor.pause(session.id);
+  });
+  ipcMain.handle("desktop:screen-monitor-resume", () => {
+    const session = sessions.active();
+    if (!session) throw new Error("No active session is recording.");
+    return screenMonitor.resume(session.id);
+  });
+  ipcMain.handle("desktop:screen-monitor-stop", async () => {
+    const sessionId =
+      screenMonitor.status().state === "idle"
+        ? undefined
+        : sessions.active()?.id;
+    return screenMonitor.stopAndWait(sessionId);
+  });
+  ipcMain.handle("desktop:screen-monitor-status", () => screenMonitor.status());
+  ipcMain.handle("desktop:visual-runtime", () =>
+    agentRequest("/api/v1/visual/runtime"),
+  );
+  ipcMain.handle("desktop:visual-session", (_event, sessionId: unknown) => {
+    if (typeof sessionId !== "string" || !/^[0-9a-f-]{36}$/i.test(sessionId))
+      throw new Error("Invalid visual session ID.");
+    return agentRequest(`/api/v1/sessions/${sessionId}/visual`);
+  });
+  ipcMain.handle("desktop:ocr-retry", (_event, id: unknown) => {
+    if (typeof id !== "string" || !/^[0-9a-f-]{36}$/i.test(id))
+      throw new Error("Invalid OCR job ID.");
+    return agentRequest(`/api/v1/visual/jobs/${id}/retry`, "POST", {});
+  });
+  ipcMain.handle("desktop:ocr-cancel", (_event, id: unknown) => {
+    if (typeof id !== "string" || !/^[0-9a-f-]{36}$/i.test(id))
+      throw new Error("Invalid OCR job ID.");
+    return agentRequest(`/api/v1/visual/jobs/${id}/cancel`, "POST", {});
+  });
+  ipcMain.handle(
     "desktop:session-delete",
     async (_event, sessionId: unknown) => {
       if (typeof sessionId !== "string" || !/^[0-9a-f-]{36}$/i.test(sessionId))
@@ -640,6 +813,7 @@ function registerHandlers(dataDirectory: string): void {
         `/api/v1/sessions/${sessionId}/transcription`,
         "DELETE",
       );
+      await agentRequest(`/api/v1/sessions/${sessionId}/visual`, "DELETE");
       for (const artifact of artifacts.list(sessionId))
         if (!sessions.hasArtifactReferenceOutside(artifact.id, sessionId))
           await artifacts.delete(artifact.id);
@@ -754,6 +928,30 @@ function registerHandlers(dataDirectory: string): void {
         source: "screen",
         ...(retentionUntil ? { retentionUntil } : {}),
       });
+      const imageSize = image.getSize();
+      const imageHash = differenceHashFromBgra(
+        image.toBitmap(),
+        imageSize.width,
+        imageSize.height,
+      );
+      const sessionOffsetMs = Math.max(
+        0,
+        Date.parse(capturedAt) - Date.parse(session.startedAt),
+      );
+      const significance = scoreScreenshot({
+        visualDifference: 100,
+        manualBookmark: true,
+      });
+      const evidence = createVisualEvidence({
+        sessionId: session.id,
+        artifactId: artifact.id,
+        sessionOffsetMs,
+        sourceId: source.id,
+        sourceName: source.name,
+        sourceType: source.id.startsWith("screen:") ? "screen" : "window",
+        imageHash,
+        significance,
+      });
       const event: SessionTimelineEvent = {
         schemaVersion: "1.0",
         id: randomUUID(),
@@ -761,10 +959,7 @@ function registerHandlers(dataDirectory: string): void {
         source: "screen",
         type: "screen.screenshot",
         occurredAt: capturedAt,
-        sessionOffsetMs: Math.max(
-          0,
-          Date.parse(capturedAt) - Date.parse(session.startedAt),
-        ),
+        sessionOffsetMs,
         sequence: sessions.timeline(session.id).length,
         artifactId: artifact.id,
         payload: {
@@ -772,10 +967,20 @@ function registerHandlers(dataDirectory: string): void {
           mimeType: artifact.mimeType,
           byteLength: artifact.byteLength,
           sourceName: source.name,
+          visualEvidence: evidence,
           localOnly: true,
         },
       };
       sessions.record(event);
+      void agentRequest("/api/v1/visual/evidence", "POST", evidence).catch(
+        (error: unknown) =>
+          windowRef?.webContents.send(
+            "desktop:capture-error",
+            error instanceof Error
+              ? `Screenshot saved; local OCR could not be queued: ${error.message}`
+              : "Screenshot saved; local OCR could not be queued.",
+          ),
+      );
       return event;
     },
   );
@@ -805,6 +1010,91 @@ function recordingTrayIcon(recording: boolean) {
   );
 }
 
+function createVisualEvidence(input: {
+  sessionId: string;
+  artifactId: string;
+  sessionOffsetMs: number;
+  sourceId: string;
+  sourceName: string;
+  sourceType: "screen" | "window";
+  imageHash: string;
+  significance: ReturnType<typeof scoreScreenshot>;
+}): VisualEvidence {
+  return VisualEvidenceSchema.parse({
+    schemaVersion: "1.0",
+    id: randomUUID(),
+    sessionId: input.sessionId,
+    artifactId: input.artifactId,
+    sessionOffsetMs: input.sessionOffsetMs,
+    source: {
+      type: input.sourceType,
+      sourceName: input.sourceName,
+      ...(input.sourceType === "window"
+        ? { windowTitle: input.sourceName }
+        : {}),
+    },
+    sourceId: input.sourceId,
+    captureReason: input.significance.reason,
+    significance: input.significance,
+    significanceScore: input.significance.score,
+    imageHash: input.imageHash,
+    detectedEntities: [],
+    repositoryMatches: [],
+    processingStatus: "pending",
+  });
+}
+
+async function persistAutomaticScreenshot(input: {
+  session: { readonly id: string; readonly startedAt: string };
+  source: {
+    readonly type: "screen" | "window";
+    readonly sourceName: string;
+    readonly applicationName?: string;
+    readonly windowTitle?: string;
+  };
+  sourceId: string;
+  png: Uint8Array;
+  imageHash: string;
+  sessionOffsetMs: number;
+  significance: ReturnType<typeof scoreScreenshot>;
+}): Promise<void> {
+  const capturedAt = new Date().toISOString();
+  const retentionDays = Number(process.env.OMI_ARTIFACT_RETENTION_DAYS ?? 30);
+  const retentionUntil =
+    Number.isFinite(retentionDays) && retentionDays > 0
+      ? new Date(
+          Date.now() + Math.min(retentionDays, 3650) * 86_400_000,
+        ).toISOString()
+      : undefined;
+  const artifact = await artifacts.store(input.png, {
+    sessionId: input.session.id,
+    capturedAt,
+    mimeType: "image/png",
+    source: "screen",
+    ...(retentionUntil ? { retentionUntil } : {}),
+  });
+  const evidence = createVisualEvidence({
+    sessionId: input.session.id,
+    artifactId: artifact.id,
+    sessionOffsetMs: input.sessionOffsetMs,
+    sourceId: input.sourceId,
+    sourceName: input.source.sourceName,
+    sourceType: input.source.type,
+    imageHash: input.imageHash,
+    significance: input.significance,
+  });
+  try {
+    await agentRequest("/api/v1/visual/evidence", "POST", evidence);
+  } catch (error) {
+    windowRef?.webContents.send(
+      "desktop:capture-error",
+      error instanceof Error
+        ? `A screen candidate was saved locally but processing could not start: ${error.message}`
+        : "A screen candidate was saved locally but processing could not start.",
+    );
+  }
+}
+
 async function agentRequest(
   path: string,
   method = "GET",
@@ -830,6 +1120,7 @@ async function agentRequest(
 }
 
 async function shutdown(): Promise<void> {
+  await screenMonitor?.stopAndWait().catch(() => undefined);
   await agent.stop().catch(() => undefined);
   artifacts.close();
   sessions.close();

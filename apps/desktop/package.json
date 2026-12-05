@@ -17,7 +17,8 @@
     "@omi/contracts": "workspace:*",
     "@omi/capture-sdk": "workspace:*",
     "@omi/model-runtime": "workspace:*",
-    "@omi/local-agent": "workspace:*"
+    "@omi/local-agent": "workspace:*",
+    "@omi/visual-engine": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^24.10.0",

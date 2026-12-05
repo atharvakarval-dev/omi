@@ -1,4 +1,6 @@
 import type { SessionTimelineEvent } from "@omi/contracts";
+import type { OCRJob, VisualEvidence } from "@omi/contracts";
+import type { AutomaticScreenCaptureStatus } from "@omi/capture-sdk";
 
 interface DesktopAgentConnection {
   readonly url: string;
@@ -39,6 +41,26 @@ interface OmiDesktopBridge {
   getTimeline(sessionId: string): Promise<readonly SessionTimelineEvent[]>;
   getCaptureSources(): Promise<readonly DesktopCaptureSource[]>;
   captureScreenshot(sourceId: string): Promise<SessionTimelineEvent | null>;
+  startScreenMonitor(
+    sourceId: string,
+    sampleIntervalMs: number,
+    significanceThreshold: number,
+  ): Promise<AutomaticScreenCaptureStatus>;
+  pauseScreenMonitor(): Promise<AutomaticScreenCaptureStatus>;
+  resumeScreenMonitor(): Promise<AutomaticScreenCaptureStatus>;
+  stopScreenMonitor(): Promise<AutomaticScreenCaptureStatus>;
+  getScreenMonitorStatus(): Promise<AutomaticScreenCaptureStatus>;
+  onScreenCaptureStatus(
+    listener: (status: AutomaticScreenCaptureStatus) => void,
+  ): () => void;
+  onCaptureError(listener: (message: string) => void): () => void;
+  getVisualRuntime(): Promise<{ available: boolean; detail: string }>;
+  getVisualSession(sessionId: string): Promise<{
+    jobs: readonly OCRJob[];
+    evidence: readonly VisualEvidence[];
+  }>;
+  retryOcr(jobId: string): Promise<unknown>;
+  cancelOcr(jobId: string): Promise<unknown>;
   getDiskUsage(): Promise<{ bytes: number; root: string }>;
   requestAudioConsent(source: "microphone" | "system_audio"): Promise<boolean>;
   setAudioActive(active: boolean): Promise<boolean>;

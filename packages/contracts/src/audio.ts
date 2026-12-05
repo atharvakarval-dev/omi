@@ -32,13 +32,21 @@ export type AudioChunk = z.infer<typeof AudioChunkSchema>;
 
 export const AudioCaptureEventSchema = z.object({
   schemaVersion: z.literal(AUDIO_SCHEMA_VERSION),
-  event: z.enum(["started", "paused", "resumed", "stopped", "failed"]),
+  event: z.enum([
+    "started",
+    "paused",
+    "resumed",
+    "stopped",
+    "failed",
+    "discontinuity",
+  ]),
   sessionId: z.string().uuid(),
   trackId: z.string().uuid().optional(),
   source: z.enum(["microphone", "system_audio"]).optional(),
   occurredAt: z.string().datetime({ offset: true }),
   sessionOffsetMs: z.number().int().nonnegative(),
   message: z.string().max(500).optional(),
+  gapDurationMs: z.number().int().positive().max(60_000).optional(),
 });
 export type AudioCaptureEvent = z.infer<typeof AudioCaptureEventSchema>;
 

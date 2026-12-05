@@ -19,6 +19,10 @@ export default defineConfig({
           here,
           "../../packages/model-runtime/src/hardware-profiler.ts",
         ),
+        "@omi/visual-engine": resolve(
+          here,
+          "../../packages/visual-engine/src/index.ts",
+        ),
       },
     },
     build: {

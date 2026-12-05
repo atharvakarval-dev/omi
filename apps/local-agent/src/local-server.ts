@@ -12,7 +12,9 @@ import {
   DiscussionAnalysisRequestSchema,
   SessionTimelineEventSchema,
   TranscriptionJobCreateSchema,
+  VisualEvidenceSchema,
 } from "@omi/contracts";
+import { retrieveTemporalEvidence } from "@omi/context-engine";
 import { createIntelligenceRuntime } from "./intelligence";
 
 const MAX_BODY_BYTES = 64 * 1024;
@@ -97,6 +99,116 @@ export async function startLocalAgentServer(
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
     if (url.pathname === "/api/v1/health" && request.method === "GET") {
       respond(response, 200, { ok: true, service: "omi-local-agent" });
+      return;
+    }
+    if (url.pathname === "/api/v1/visual/runtime" && request.method === "GET") {
+      respond(response, 200, await runtime.visual.health());
+      return;
+    }
+    if (
+      url.pathname === "/api/v1/visual/evidence" &&
+      request.method === "POST"
+    ) {
+      const body = await readJson(request);
+      const parsed = VisualEvidenceSchema.safeParse(body);
+      if (!parsed.success) {
+        respond(response, 400, { error: "Invalid visual evidence request." });
+        return;
+      }
+      const artifact = runtime.artifactStore?.get(parsed.data.artifactId);
+      if (
+        !artifact ||
+        artifact.sessionId !== parsed.data.sessionId ||
+        artifact.source !== "screen" ||
+        artifact.mimeType !== "image/png"
+      ) {
+        respond(response, 403, {
+          error: "Screenshot does not belong to this local session.",
+        });
+        return;
+      }
+      const session = localDb
+        .prepare("SELECT id FROM sessions WHERE id=?")
+        .get(parsed.data.sessionId);
+      if (!session) {
+        respond(response, 404, { error: "Visual session was not found." });
+        return;
+      }
+      const job = await runtime.visual.submit(parsed.data);
+      respond(response, 202, { job });
+      return;
+    }
+    const visualSession =
+      /^\/api\/v1\/sessions\/([0-9a-f-]{36})\/visual$/i.exec(url.pathname);
+    if (visualSession && request.method === "GET") {
+      respond(response, 200, {
+        jobs: runtime.visual.listJobs(visualSession[1]!),
+        evidence: runtime.visual.listEvidence(visualSession[1]!),
+      });
+      return;
+    }
+    if (visualSession && request.method === "DELETE") {
+      runtime.visual.deleteSession(visualSession[1]!);
+      respond(response, 200, { deleted: true });
+      return;
+    }
+    const temporalSession =
+      /^\/api\/v1\/sessions\/([0-9a-f-]{36})\/evidence$/i.exec(url.pathname);
+    if (temporalSession && request.method === "GET") {
+      const startOffsetMs = Number(url.searchParams.get("startOffsetMs"));
+      const endOffsetMs = Number(url.searchParams.get("endOffsetMs"));
+      const toleranceMs = Number(url.searchParams.get("toleranceMs") ?? 15_000);
+      if (
+        !Number.isSafeInteger(startOffsetMs) ||
+        !Number.isSafeInteger(endOffsetMs) ||
+        !Number.isSafeInteger(toleranceMs) ||
+        toleranceMs < 0 ||
+        toleranceMs > 300_000
+      ) {
+        respond(response, 400, { error: "Invalid evidence time interval." });
+        return;
+      }
+      const rows = localDb
+        .prepare(
+          "SELECT event_json FROM timeline_events WHERE session_id=? ORDER BY sequence",
+        )
+        .all(temporalSession[1]!) as { event_json: string }[];
+      const events = rows.map((row) =>
+        SessionTimelineEventSchema.parse(JSON.parse(row.event_json)),
+      );
+      respond(
+        response,
+        200,
+        retrieveTemporalEvidence(
+          events,
+          { startOffsetMs, endOffsetMs },
+          { toleranceMs },
+        ),
+      );
+      return;
+    }
+    const visualJob =
+      /^\/api\/v1\/visual\/jobs\/([0-9a-f-]{36})(?:\/(retry|cancel))?$/i.exec(
+        url.pathname,
+      );
+    if (visualJob) {
+      const [, id, action] = visualJob;
+      if (action === "retry" && request.method === "POST") {
+        respond(response, runtime.visual.retry(id!) ? 202 : 409, {
+          accepted: runtime.visual.getJob(id!)?.status === "queued",
+        });
+      } else if (action === "cancel" && request.method === "POST") {
+        respond(response, runtime.visual.cancel(id!) ? 200 : 409, {
+          cancelled: runtime.visual.getJob(id!)?.status === "cancelled",
+        });
+      } else if (!action && request.method === "GET") {
+        const job = runtime.visual.getJob(id!);
+        respond(
+          response,
+          job ? 200 : 404,
+          job ?? { error: "OCR job not found." },
+        );
+      } else respond(response, 405, { error: "Method not allowed." });
       return;
     }
     if (url.pathname === "/api/v1/repositories" && request.method === "GET") {
