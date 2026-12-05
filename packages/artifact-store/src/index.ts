@@ -1,0 +1,288 @@
+import { createHash, randomUUID } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
+import {
+  lstat,
+  mkdir,
+  open,
+  readFile,
+  rename,
+  stat,
+  unlink,
+} from "node:fs/promises";
+import { mkdirSync } from "node:fs";
+import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
+
+const MIME_EXTENSIONS: Readonly<Record<string, string>> = {
+  "image/png": ".png",
+  "image/jpeg": ".jpg",
+  "audio/wav": ".wav",
+  "audio/mpeg": ".mp3",
+  "audio/ogg": ".ogg",
+  "audio/webm": ".webm",
+  "video/mp4": ".mp4",
+};
+export interface ArtifactMetadata {
+  readonly sessionId: string;
+  readonly capturedAt: string;
+  readonly mimeType: keyof typeof MIME_EXTENSIONS;
+  readonly source: "screen" | "microphone" | "system_audio" | "manual";
+  readonly retentionUntil?: string;
+}
+export interface StoredArtifact extends ArtifactMetadata {
+  readonly id: string;
+  readonly sha256: string;
+  readonly byteLength: number;
+  readonly localPath: string;
+  readonly createdAt: string;
+}
+
+/** Content-addressed local artifact storage with integrity checks and atomic writes. */
+export class LocalArtifactStore {
+  readonly rootPath: string;
+  private readonly database: DatabaseSync;
+  private closed = false;
+
+  constructor(
+    rootPath: string,
+    databasePath = resolve(rootPath, "artifacts.sqlite"),
+  ) {
+    mkdirSync(dirname(resolve(databasePath)), { recursive: true });
+    this.rootPath = resolve(rootPath, "objects");
+    this.database = new DatabaseSync(databasePath);
+    this.database.exec(
+      "PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;",
+    );
+    this.database.exec(
+      "CREATE TABLE IF NOT EXISTS artifacts(id TEXT PRIMARY KEY,sha256 TEXT NOT NULL UNIQUE,byte_length INTEGER NOT NULL,mime_type TEXT NOT NULL,session_id TEXT NOT NULL,captured_at TEXT NOT NULL,source TEXT NOT NULL,retention_until TEXT,relative_path TEXT NOT NULL UNIQUE,created_at TEXT NOT NULL)",
+    );
+  }
+
+  async store(
+    bytes: Uint8Array,
+    metadata: ArtifactMetadata,
+  ): Promise<StoredArtifact> {
+    this.assertOpen();
+    if (!bytes.byteLength || bytes.byteLength > 100 * 1024 * 1024)
+      throw new Error("Artifact must be between 1 byte and 100 MB.");
+    if (!MIME_EXTENSIONS[metadata.mimeType])
+      throw new Error("Artifact MIME type is not allowed.");
+    if (!Number.isFinite(Date.parse(metadata.capturedAt)))
+      throw new Error("Artifact capture timestamp is invalid.");
+    validateSignature(bytes, metadata.mimeType);
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    const extension = MIME_EXTENSIONS[metadata.mimeType];
+    const relativePath = `${sha256.slice(0, 2)}${sep}${sha256}${extension}`;
+    const finalPath = this.resolveWithinRoot(relativePath);
+    await mkdir(dirname(finalPath), { recursive: true });
+    const parentInfo = await lstat(dirname(finalPath));
+    if (parentInfo.isSymbolicLink() || !parentInfo.isDirectory())
+      throw new Error("Artifact directory must be a real directory.");
+    const tempPath = `${finalPath}.${randomUUID()}.tmp`;
+    const handle = await open(tempPath, "wx", 0o600);
+    try {
+      await handle.writeFile(bytes);
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+    try {
+      await rename(tempPath, finalPath);
+    } catch (error) {
+      await unlink(tempPath).catch(() => undefined);
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
+        try {
+          await stat(finalPath);
+        } catch {
+          throw error;
+        }
+      }
+    }
+    const row: StoredArtifact = {
+      id: randomUUID(),
+      sha256,
+      byteLength: bytes.byteLength,
+      ...metadata,
+      localPath: finalPath,
+      createdAt: new Date().toISOString(),
+    };
+    this.database.exec("BEGIN IMMEDIATE");
+    try {
+      this.database
+        .prepare(
+          "INSERT OR IGNORE INTO artifacts(id,sha256,byte_length,mime_type,session_id,captured_at,source,retention_until,relative_path,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
+        )
+        .run(
+          row.id,
+          row.sha256,
+          row.byteLength,
+          row.mimeType,
+          row.sessionId,
+          row.capturedAt,
+          row.source,
+          row.retentionUntil ?? null,
+          relativePath,
+          row.createdAt,
+        );
+      const stored = this.getByHash(sha256);
+      this.database.exec("COMMIT");
+      return stored!;
+    } catch (error) {
+      this.database.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  get(id: string): StoredArtifact | undefined {
+    this.assertOpen();
+    const record = this.database
+      .prepare("SELECT * FROM artifacts WHERE id=?")
+      .get(id) as ArtifactRow | undefined;
+    return record
+      ? toArtifact(record, this.resolveWithinRoot(record.relative_path))
+      : undefined;
+  }
+
+  list(sessionId?: string): readonly StoredArtifact[] {
+    this.assertOpen();
+    const rows = (
+      sessionId
+        ? this.database
+            .prepare(
+              "SELECT * FROM artifacts WHERE session_id=? ORDER BY captured_at",
+            )
+            .all(sessionId)
+        : this.database
+            .prepare("SELECT * FROM artifacts ORDER BY captured_at")
+            .all()
+    ) as unknown as ArtifactRow[];
+    return rows.map((row) =>
+      toArtifact(row, this.resolveWithinRoot(row.relative_path)),
+    );
+  }
+
+  async read(id: string): Promise<Uint8Array> {
+    const artifact = this.get(id);
+    if (!artifact) throw new Error("Artifact not found.");
+    const data = await readFile(artifact.localPath);
+    const hash = createHash("sha256").update(data).digest("hex");
+    if (hash !== artifact.sha256)
+      throw new Error("Artifact integrity check failed.");
+    return data;
+  }
+
+  async delete(id: string): Promise<boolean> {
+    const record = this.database
+      .prepare("SELECT * FROM artifacts WHERE id=?")
+      .get(id) as ArtifactRow | undefined;
+    if (!record) return false;
+    const fullPath = this.resolveWithinRoot(record.relative_path);
+    const info = await lstat(fullPath);
+    if (info.isSymbolicLink() || !info.isFile())
+      throw new Error("Artifact path is not a regular file.");
+    await unlink(fullPath);
+    this.database.prepare("DELETE FROM artifacts WHERE id=?").run(id);
+    return true;
+  }
+
+  async pruneExpired(now = new Date()): Promise<number> {
+    const rows = this.database
+      .prepare(
+        "SELECT id FROM artifacts WHERE retention_until IS NOT NULL AND retention_until<=?",
+      )
+      .all(now.toISOString()) as { id: string }[];
+    let deleted = 0;
+    for (const row of rows) if (await this.delete(row.id)) deleted++;
+    return deleted;
+  }
+
+  async diskUsageBytes(): Promise<number> {
+    let total = 0;
+    for (const artifact of this.list()) total += artifact.byteLength;
+    return total;
+  }
+
+  close(): void {
+    if (!this.closed) {
+      this.closed = true;
+      this.database.close();
+    }
+  }
+  private getByHash(hash: string): StoredArtifact | undefined {
+    const row = this.database
+      .prepare("SELECT * FROM artifacts WHERE sha256=?")
+      .get(hash) as ArtifactRow | undefined;
+    return row
+      ? toArtifact(row, this.resolveWithinRoot(row.relative_path))
+      : undefined;
+  }
+  private resolveWithinRoot(path: string): string {
+    if (isAbsolute(path)) throw new Error("Artifact path must be relative.");
+    const full = resolve(this.rootPath, path);
+    const rel = relative(this.rootPath, full);
+    if (!rel || rel.startsWith(`..${sep}`) || rel === "..")
+      throw new Error("Artifact path escaped its storage root.");
+    return full;
+  }
+  private assertOpen(): void {
+    if (this.closed) throw new Error("Artifact store is closed.");
+  }
+}
+
+interface ArtifactRow {
+  id: string;
+  sha256: string;
+  byte_length: number;
+  mime_type: keyof typeof MIME_EXTENSIONS;
+  session_id: string;
+  captured_at: string;
+  source: ArtifactMetadata["source"];
+  retention_until: string | null;
+  relative_path: string;
+  created_at: string;
+}
+function toArtifact(row: ArtifactRow, localPath: string): StoredArtifact {
+  return {
+    id: row.id,
+    sha256: row.sha256,
+    byteLength: row.byte_length,
+    mimeType: row.mime_type,
+    sessionId: row.session_id,
+    capturedAt: row.captured_at,
+    source: row.source,
+    ...(row.retention_until ? { retentionUntil: row.retention_until } : {}),
+    localPath,
+    createdAt: row.created_at,
+  };
+}
+function validateSignature(
+  data: Uint8Array,
+  mime: ArtifactMetadata["mimeType"],
+): void {
+  const ascii = (start: number, end: number) =>
+    Buffer.from(data.slice(start, end)).toString("ascii");
+  const valid =
+    mime === "image/png"
+      ? data.byteLength >= 24 &&
+        Buffer.from(data.slice(0, 8)).equals(
+          Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+        ) &&
+        ascii(12, 16) === "IHDR"
+      : mime === "image/jpeg"
+        ? data[0] === 255 && data[1] === 216 && data[2] === 255
+        : mime === "audio/wav"
+          ? ascii(0, 4) === "RIFF" && ascii(8, 12) === "WAVE"
+          : mime === "audio/ogg"
+            ? ascii(0, 4) === "OggS"
+            : mime === "audio/webm"
+              ? Buffer.from(data.slice(0, 4)).equals(
+                  Buffer.from([26, 69, 223, 163]),
+                )
+              : mime === "video/mp4"
+                ? ascii(4, 8) === "ftyp"
+                : mime === "audio/mpeg"
+                  ? ascii(0, 3) === "ID3" ||
+                    (data[0] === 255 && (data[1] & 224) === 224)
+                  : false;
+  if (!valid)
+    throw new Error("Artifact content does not match its declared MIME type.");
+}

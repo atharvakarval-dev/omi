@@ -61,12 +61,14 @@ async function localAgentRequest<T>(
   method = "GET",
   body?: unknown,
 ): Promise<T> {
-  const token = getLocalAgentToken();
+  const desktopConnection = await window.omiDesktop?.getAgentConnection();
+  const token = desktopConnection?.token ?? getLocalAgentToken();
   if (!token)
     throw new Error(
       "Enter the local-agent token printed when you start omi-agent serve.",
     );
-  const base = new URL(getLocalAgentUrl());
+  const agentUrl = desktopConnection?.url ?? getLocalAgentUrl();
+  const base = new URL(agentUrl);
   if (
     !["http:", "https:"].includes(base.protocol) ||
     base.username ||
@@ -78,7 +80,7 @@ async function localAgentRequest<T>(
     );
   let response: Response;
   try {
-    response = await fetch(getLocalAgentUrl() + path, {
+    response = await fetch(agentUrl + path, {
       method,
       headers: {
         Authorization: "Bearer " + token,

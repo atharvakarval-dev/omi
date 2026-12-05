@@ -34,11 +34,16 @@ const OllamaResponseSchema = z.object({
   eval_count: z.number().optional(),
   model: z.string().optional(),
 });
+const OllamaResponseChunkSchema = OllamaResponseSchema.extend({
+  done: z.boolean().optional(),
+  eval_duration: z.number().optional(),
+});
 
 export interface OllamaProviderOptions {
   readonly endpoint?: string;
   readonly timeoutMs?: number;
   readonly allowRemote?: boolean;
+  readonly cpuOnly?: boolean;
   readonly fetch?: typeof fetch;
 }
 
@@ -49,6 +54,7 @@ export class OllamaProvider implements InferenceProvider {
   private readonly endpoint: URL;
   private readonly timeoutMs: number;
   private readonly request: typeof fetch;
+  private readonly cpuOnly: boolean;
 
   constructor(options: OllamaProviderOptions = {}) {
     this.endpoint = assertLocalEndpoint(
@@ -58,6 +64,7 @@ export class OllamaProvider implements InferenceProvider {
     this.local = isLoopbackHost(this.endpoint.hostname);
     this.timeoutMs = options.timeoutMs ?? 120_000;
     this.request = options.fetch ?? fetch;
+    this.cpuOnly = options.cpuOnly ?? false;
   }
 
   async health(signal?: AbortSignal): Promise<ProviderHealth> {
@@ -134,12 +141,13 @@ export class OllamaProvider implements InferenceProvider {
         model: request.modelId,
         system: request.system,
         prompt: request.prompt,
-        stream: false,
+        stream: true,
         format: z.toJSONSchema(request.schema),
         options: {
           num_ctx: request.contextTokens,
           num_predict: request.maxOutputTokens,
           num_thread: request.cpuThreads,
+          ...(this.cpuOnly ? { num_gpu: 0 } : {}),
           temperature: request.temperature ?? 0.1,
         },
         keep_alive: "5m",
@@ -148,10 +156,45 @@ export class OllamaProvider implements InferenceProvider {
     });
     if (!response.ok)
       throw new Error(`Ollama generation failed (${response.status}).`);
-    const output = OllamaResponseSchema.parse(await response.json());
+    if (!response.body)
+      throw new Error("Ollama returned an empty response stream.");
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let responseText = "";
+    let output: z.infer<typeof OllamaResponseChunkSchema> | undefined;
+    let firstTokenMs: number | undefined;
+    while (true) {
+      const chunk = await reader.read();
+      buffer += decoder.decode(chunk.value, { stream: !chunk.done });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() ?? "";
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        const part = OllamaResponseChunkSchema.parse(JSON.parse(line));
+        if (part.response) {
+          firstTokenMs ??= Date.now() - started;
+          responseText += part.response;
+        }
+        if (part.done) output = part;
+      }
+      if (chunk.done) break;
+    }
+    if (buffer.trim()) {
+      const part = OllamaResponseChunkSchema.parse(JSON.parse(buffer));
+      if (part.response) {
+        firstTokenMs ??= Date.now() - started;
+        responseText += part.response;
+      }
+      if (part.done) output = part;
+    }
+    if (!output)
+      throw new Error(
+        "Ollama ended the stream without a final statistics event.",
+      );
     let raw: unknown;
     try {
-      raw = JSON.parse(output.response);
+      raw = JSON.parse(responseText);
     } catch {
       throw new Error(
         "Ollama returned invalid JSON for a structured response.",
@@ -165,6 +208,11 @@ export class OllamaProvider implements InferenceProvider {
       durationMs: Date.now() - started,
       inputTokens: output.prompt_eval_count,
       outputTokens: output.eval_count,
+      firstTokenMs,
+      tokensPerSecond:
+        output.eval_duration && output.eval_count !== undefined
+          ? output.eval_count / (output.eval_duration / 1_000_000_000)
+          : undefined,
       local: this.local,
     };
   }

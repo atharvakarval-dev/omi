@@ -90,6 +90,8 @@ export const ModelExecutionMetadataSchema = z.object({
   durationMs: z.number().int().nonnegative(),
   inputTokens: z.number().int().nonnegative().optional(),
   outputTokens: z.number().int().nonnegative().optional(),
+  firstTokenMs: z.number().int().nonnegative().optional(),
+  tokensPerSecond: z.number().nonnegative().optional(),
   local: z.boolean(),
 });
 export type ModelExecutionMetadata = z.infer<

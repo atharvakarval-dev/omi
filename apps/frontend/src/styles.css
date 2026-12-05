@@ -672,6 +672,45 @@ footer {
 .jobPanel {
   padding: 20px;
 }
+.desktopPanel {
+  padding: 20px;
+  margin-bottom: 18px;
+}
+.desktopPanel p,
+.desktopStatus {
+  color: #68717f;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.captureControls,
+.timelineList {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-top: 14px;
+}
+.captureControls .textInput {
+  min-width: 240px;
+  flex: 1;
+}
+.timelineEvent {
+  display: grid;
+  gap: 3px;
+  border-left: 2px solid #4878dc;
+  padding: 7px 11px;
+  min-width: 180px;
+  background: #f7f8fa;
+  border-radius: 5px;
+}
+.timelineEvent small,
+.timelineEvent span {
+  color: #68717f;
+  font-size: 11px;
+}
+.desktopStatus {
+  margin-top: 12px;
+}
 .localAgentConnect h2,
 .runtimeStatus h2,
 .jobPanel h2 {

@@ -41,6 +41,7 @@ export interface DiscussionAnalysisResult {
   readonly modelReason: string;
   readonly deferred: boolean;
   readonly selectedModelId?: string;
+  readonly generations: readonly ModelExecutionMetadata[];
 }
 
 export class IntelligenceEngine {
@@ -79,6 +80,7 @@ export class IntelligenceEngine {
     const modelId = selection.available ? selection.selected?.id : undefined;
     let requirements: EngineeringRequirement[];
     let extractionResult: ModelExecutionMetadata | undefined;
+    const generations: ModelExecutionMetadata[] = [];
     let deferred = false;
     if (modelId) {
       try {
@@ -104,6 +106,7 @@ export class IntelligenceEngine {
         );
         requirements = generated.value.requirements;
         extractionResult = metadata(generated);
+        generations.push(extractionResult);
       } catch (error) {
         if (
           error instanceof Error &&
@@ -192,6 +195,7 @@ export class IntelligenceEngine {
             ? "partially_verified"
             : "verified";
         const model = metadata(generated);
+        generations.push(model);
         notes.push(
           EngineeringNoteSchema.parse({
             schemaVersion: "1.0",
@@ -230,6 +234,7 @@ export class IntelligenceEngine {
       modelAvailable: Boolean(modelId),
       modelReason: selection.reason,
       deferred,
+      generations,
       selectedModelId: modelId,
     };
   }
@@ -338,6 +343,8 @@ function metadata(result: {
   durationMs: number;
   inputTokens?: number;
   outputTokens?: number;
+  firstTokenMs?: number;
+  tokensPerSecond?: number;
   local: boolean;
 }): ModelExecutionMetadata {
   return {
@@ -349,6 +356,12 @@ function metadata(result: {
       : {}),
     ...(result.outputTokens !== undefined
       ? { outputTokens: result.outputTokens }
+      : {}),
+    ...(result.firstTokenMs !== undefined
+      ? { firstTokenMs: result.firstTokenMs }
+      : {}),
+    ...(result.tokensPerSecond !== undefined
+      ? { tokensPerSecond: result.tokensPerSecond }
       : {}),
     local: result.local,
   };

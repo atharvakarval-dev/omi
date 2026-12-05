@@ -8,11 +8,11 @@
     "pnpm": ">=10"
   },
   "scripts": {
-    "dev": "turbo dev --parallel",
-    "build": "turbo build",
-    "typecheck": "turbo typecheck",
-    "lint": "turbo lint",
-    "test": "turbo test",
+    "dev": "pnpm -r --parallel --if-present run dev",
+    "build": "pnpm -r --sort run build",
+    "typecheck": "pnpm -r --sort run typecheck",
+    "lint": "pnpm -r --parallel run lint",
+    "test": "pnpm -r --parallel run test",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "infra:up": "docker compose -f infrastructure/docker/compose.yaml up -d",
@@ -20,7 +20,6 @@
   },
   "devDependencies": {
     "prettier": "^3.6.2",
-    "turbo": "2.5.6",
     "typescript": "^5.9.3"
   }
 }

@@ -27,9 +27,10 @@ export function IntelligencePanel() {
   const [job, setJob] = useState<IntelligenceJob>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+  const desktopAvailable = Boolean(window.omiDesktop);
 
   const refresh = async () => {
-    if (!localToken) return;
+    if (!localToken && !desktopAvailable) return;
     try {
       const [nextModels, nextRepositories] = await Promise.all([
         getLocalAgentModels(),
@@ -119,42 +120,44 @@ export function IntelligencePanel() {
         </div>
       </div>
 
-      <form className="panel localAgentConnect" onSubmit={connect}>
-        <div>
-          <span className="kicker">LOCAL AGENT</span>
-          <h2>{models ? "Agent connected" : "Connect the local agent"}</h2>
-          <p>
-            Start <code>omi-agent serve</code> in a terminal, then paste its
-            token. The token remains in this browser tab.
-          </p>
-        </div>
-        <div className="formRow">
-          <input
-            className="textInput"
-            aria-label="Local agent URL"
-            value={endpointDraft}
-            onChange={(event) => setEndpointDraft(event.target.value)}
-            placeholder="http://127.0.0.1:4711"
-          />
-          <input
-            className="textInput"
-            aria-label="Local agent token"
-            type="password"
-            value={tokenDraft}
-            onChange={(event) => setTokenDraft(event.target.value)}
-            placeholder="Local agent token"
-            autoComplete="off"
-          />
-          <button className="button primary">Connect</button>
-          <button
-            type="button"
-            className="button"
-            onClick={() => void refresh()}
-          >
-            Refresh
-          </button>
-        </div>
-      </form>
+      {!desktopAvailable && (
+        <form className="panel localAgentConnect" onSubmit={connect}>
+          <div>
+            <span className="kicker">LOCAL AGENT</span>
+            <h2>{models ? "Agent connected" : "Connect the local agent"}</h2>
+            <p>
+              Start <code>omi-agent serve</code> in a terminal, then paste its
+              token. The token remains in this browser tab.
+            </p>
+          </div>
+          <div className="formRow">
+            <input
+              className="textInput"
+              aria-label="Local agent URL"
+              value={endpointDraft}
+              onChange={(event) => setEndpointDraft(event.target.value)}
+              placeholder="http://127.0.0.1:4711"
+            />
+            <input
+              className="textInput"
+              aria-label="Local agent token"
+              type="password"
+              value={tokenDraft}
+              onChange={(event) => setTokenDraft(event.target.value)}
+              placeholder="Local agent token"
+              autoComplete="off"
+            />
+            <button className="button primary">Connect</button>
+            <button
+              type="button"
+              className="button"
+              onClick={() => void refresh()}
+            >
+              Refresh
+            </button>
+          </div>
+        </form>
+      )}
 
       {models && (
         <article className="panel runtimeStatus">

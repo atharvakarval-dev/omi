@@ -17,15 +17,11 @@ async function main(): Promise<void> {
   if (command === "serve") {
     const running = await startLocalAgentServer();
     console.info(
-      JSON.stringify(
-        {
-          localAgent: `http://127.0.0.1:${running.port}`,
-          token: running.token,
-          note: "Keep this token private. Source code and engineering notes remain local.",
-        },
-        null,
-        2,
-      ),
+      JSON.stringify({
+        localAgent: `http://127.0.0.1:${running.port}`,
+        token: running.token,
+        note: "Keep this token private. Source code and engineering notes remain local.",
+      }),
     );
     const close = () => {
       void running.close().finally(() => process.exit(0));

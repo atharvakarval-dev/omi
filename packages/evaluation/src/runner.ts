@@ -3,6 +3,7 @@ import type { DiscussionAnalysisRequest } from "@omi/contracts";
 import type { IntelligenceEngine } from "@omi/intelligence-engine";
 import { aggregateMetrics, measureCase } from "./metrics";
 import type { EvaluationCase } from "./dataset";
+import { measureInferenceResources } from "./process-monitor";
 
 export interface EvaluationRepositoryMap {
   readonly repositoryIdsByAlias: Readonly<Record<string, string>>;
@@ -40,7 +41,10 @@ export async function compareModels(options: EvaluationRunOptions) {
         };
         const before = cpuUsage();
         const started = performance.now();
-        const result = await engine.analyze(request);
+        const measured = await measureInferenceResources(() =>
+          engine.analyze(request),
+        );
+        const result = measured.value;
         const latencyMs = performance.now() - started;
         const cpu = cpuUsage(before);
         rows.push(
@@ -49,6 +53,18 @@ export async function compareModels(options: EvaluationRunOptions) {
             result.notes,
             Math.round(latencyMs),
             Math.round((cpu.user + cpu.system) / 1000),
+            {
+              firstTokenMs: result.generations.flatMap((item) =>
+                item.firstTokenMs === undefined ? [] : [item.firstTokenMs],
+              ),
+              tokensPerSecond: result.generations.flatMap((item) =>
+                item.tokensPerSecond === undefined
+                  ? []
+                  : [item.tokensPerSecond],
+              ),
+              peakMemoryBytes: measured.resources.peakProcessMemoryBytes,
+              cpuPercent: measured.resources.serverCpuPercent,
+            },
           ),
         );
         options.onProgress?.(modelId, item.id);

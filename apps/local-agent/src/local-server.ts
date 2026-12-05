@@ -8,7 +8,10 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { lstat, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { defaultRepositoryDatabasePath } from "@omi/repository-engine";
-import { DiscussionAnalysisRequestSchema } from "@omi/contracts";
+import {
+  DiscussionAnalysisRequestSchema,
+  SessionTimelineEventSchema,
+} from "@omi/contracts";
 import { createIntelligenceRuntime } from "./intelligence";
 
 const MAX_BODY_BYTES = 64 * 1024;
@@ -31,6 +34,10 @@ export async function startLocalAgentServer(
   options: LocalAgentServerOptions = {},
 ): Promise<RunningLocalAgent> {
   const runtime = createIntelligenceRuntime(options.databasePath);
+  const localDb = runtime.repositories.getDatabase().getDb();
+  localDb.exec(
+    "CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY,title TEXT NOT NULL,started_at TEXT NOT NULL,ended_at TEXT,status TEXT NOT NULL); CREATE TABLE IF NOT EXISTS timeline_events(id TEXT PRIMARY KEY,session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,sequence INTEGER NOT NULL,event_json TEXT NOT NULL,UNIQUE(session_id,sequence));",
+  );
   const token = options.token ?? (await getOrCreateToken(options.databasePath));
   const origins = new Set(
     options.origins ??
@@ -95,6 +102,58 @@ export async function startLocalAgentServer(
       respond(response, 200, {
         repositories: runtime.repositories.getDatabase().listRepositories(),
       });
+      return;
+    }
+    if (
+      url.pathname === "/api/v1/sessions/active" &&
+      request.method === "GET"
+    ) {
+      const session = localDb
+        .prepare(
+          "SELECT s.id,s.title,s.started_at as startedAt,s.ended_at as endedAt,s.status,COALESCE(MAX(e.sequence)+1,0) as nextSequence FROM sessions s LEFT JOIN timeline_events e ON e.session_id=s.id WHERE s.status='recording' GROUP BY s.id LIMIT 1",
+        )
+        .get();
+      respond(response, 200, { session: session ?? null });
+      return;
+    }
+    const timelineMatch =
+      /^\/api\/v1\/sessions\/([0-9a-f-]{36})\/events$/i.exec(url.pathname);
+    if (timelineMatch && request.method === "POST") {
+      const parsed = SessionTimelineEventSchema.safeParse(
+        await readJson(request),
+      );
+      if (!parsed.success || parsed.data.sessionId !== timelineMatch[1]) {
+        respond(response, 400, {
+          error: "Invalid timeline event or session mismatch.",
+        });
+        return;
+      }
+      const active = localDb
+        .prepare("SELECT id FROM sessions WHERE id=? AND status='recording'")
+        .get(timelineMatch[1]);
+      if (!active) {
+        respond(response, 409, {
+          error: "The timeline session is not active.",
+        });
+        return;
+      }
+      try {
+        localDb
+          .prepare(
+            "INSERT INTO timeline_events(id,session_id,sequence,event_json) VALUES(?,?,?,?)",
+          )
+          .run(
+            parsed.data.id,
+            parsed.data.sessionId,
+            parsed.data.sequence,
+            JSON.stringify(parsed.data),
+          );
+        respond(response, 201, { event: parsed.data });
+      } catch {
+        respond(response, 409, {
+          error: "Timeline event sequence already exists.",
+        });
+      }
       return;
     }
     if (

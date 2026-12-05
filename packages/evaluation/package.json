@@ -9,11 +9,14 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "lint": "prettier --check src",
-    "test": "vitest run src"
+    "test": "vitest run src",
+    "benchmark": "node dist/cli.js"
   },
   "dependencies": {
+    "@omi/ai-providers": "workspace:*",
     "@omi/contracts": "workspace:*",
-    "@omi/intelligence-engine": "workspace:*"
+    "@omi/intelligence-engine": "workspace:*",
+    "@omi/repository-engine": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^24.10.0",

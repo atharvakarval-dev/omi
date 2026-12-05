@@ -24,14 +24,23 @@ describe("local inference provider adapters", () => {
     let requestBody: Record<string, unknown> | undefined;
     const fakeFetch: typeof fetch = async (_input, init) => {
       requestBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
-      return Response.json({
-        response: JSON.stringify({ answer: "grounded" }),
-        model: "qwen3.5:2b",
-        prompt_eval_count: 11,
-        eval_count: 4,
-      });
+      return new Response(
+        [
+          JSON.stringify({ response: '{"answer":', done: false }),
+          JSON.stringify({ response: '"grounded"}', done: false }),
+          JSON.stringify({
+            response: "",
+            model: "qwen3.5:2b",
+            prompt_eval_count: 11,
+            eval_count: 4,
+            eval_duration: 2_000_000_000,
+            done: true,
+          }),
+        ].join("\n") + "\n",
+        { headers: { "Content-Type": "application/x-ndjson" } },
+      );
     };
-    const provider = new OllamaProvider({ fetch: fakeFetch });
+    const provider = new OllamaProvider({ fetch: fakeFetch, cpuOnly: true });
     const result = await provider.generate({
       modelId: "qwen3.5:2b",
       system: "JSON",
@@ -46,6 +55,9 @@ describe("local inference provider adapters", () => {
     expect((requestBody?.options as Record<string, unknown>).num_thread).toBe(
       2,
     );
+    expect((requestBody?.options as Record<string, unknown>).num_gpu).toBe(0);
+    expect(result.tokensPerSecond).toBe(2);
+    expect(result.firstTokenMs).toBeDefined();
     expect(requestBody?.format).toBeTruthy();
   });
 

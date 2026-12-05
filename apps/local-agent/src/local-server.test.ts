@@ -1,6 +1,8 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { randomUUID } from "node:crypto";
 import { afterEach, expect, it } from "vitest";
 import { startLocalAgentServer, type RunningLocalAgent } from "./local-server";
 
@@ -40,4 +42,59 @@ it("binds to loopback and requires the local bearer token", async () => {
     },
   });
   expect(rejectedOrigin.status).toBe(403);
+});
+
+it("accepts ordered, schema-validated local session events", async () => {
+  root = await mkdtemp(join(tmpdir(), "omi-local-timeline-"));
+  const databasePath = join(root, "agent.sqlite");
+  running = await startLocalAgentServer({
+    port: 0,
+    token: "timeline-test-token-".repeat(4),
+    databasePath,
+  });
+  const db = new DatabaseSync(databasePath);
+  const sessionId = randomUUID();
+  const startedAt = new Date().toISOString();
+  db.prepare(
+    "INSERT INTO sessions(id,title,started_at,status) VALUES(?,?,?,'recording')",
+  ).run(sessionId, "Test", startedAt);
+  db.close();
+  const base = `http://127.0.0.1:${running.port}`;
+  const headers = {
+    Authorization: "Bearer " + running.token,
+    "Content-Type": "application/json",
+  };
+  const active = await fetch(base + "/api/v1/sessions/active", { headers });
+  expect((await active.json() as { session: { id: string } }).session.id).toBe(
+    sessionId,
+  );
+  const event = {
+    schemaVersion: "1.0",
+    id: randomUUID(),
+    sessionId,
+    source: "ide",
+    type: "ide.context.changed",
+    occurredAt: new Date().toISOString(),
+    sessionOffsetMs: 10,
+    sequence: 0,
+    payload: { activeFile: "src/App.tsx", isDirty: false },
+  };
+  expect(
+    (
+      await fetch(base + `/api/v1/sessions/${sessionId}/events`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(event),
+      })
+    ).status,
+  ).toBe(201);
+  expect(
+    (
+      await fetch(base + `/api/v1/sessions/${sessionId}/events`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(event),
+      })
+    ).status,
+  ).toBe(409);
 });

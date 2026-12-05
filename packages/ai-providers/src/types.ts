@@ -33,6 +33,8 @@ export interface GenerationResult<T> {
   readonly durationMs: number;
   readonly inputTokens?: number;
   readonly outputTokens?: number;
+  readonly firstTokenMs?: number;
+  readonly tokensPerSecond?: number;
   readonly local: boolean;
 }
 export interface InferenceProvider {

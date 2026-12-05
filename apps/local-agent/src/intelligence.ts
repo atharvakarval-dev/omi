@@ -26,6 +26,7 @@ export function createIntelligenceRuntime(
       : new OllamaProvider({
           endpoint: process.env.OMI_OLLAMA_ENDPOINT,
           allowRemote,
+          cpuOnly: process.env.OMI_FORCE_CPU === "true",
         });
   const concurrency = Number.parseInt(
     process.env.OMI_INFERENCE_CONCURRENCY ?? "1",

@@ -1,7 +1,13 @@
-import { Children, useEffect, useState } from "react";
+import { Children, Suspense, lazy, useEffect, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import type { Readiness } from "@omi/contracts";
-import { IntelligencePanel } from "./IntelligencePanel";
+import { DesktopControls } from "./DesktopControls";
+
+const IntelligencePanel = lazy(() =>
+  import("./IntelligencePanel").then((module) => ({
+    default: module.IntelligencePanel,
+  })),
+);
 import {
   createMeeting,
   getInstallationToken,
@@ -174,6 +180,7 @@ export function App() {
         <div className="content">
           {activeNav === "Overview" && (
             <>
+              <DesktopControls />
               <section className="welcome">
                 <div className="kicker">LOCAL FIRST ENGINEERING MEMORY</div>
                 <h1>
@@ -507,7 +514,11 @@ export function App() {
             </section>
           )}
 
-          {activeNav === "Intelligence" && <IntelligencePanel />}
+          {activeNav === "Intelligence" && (
+            <Suspense fallback={<div className="panel">Loading local intelligence…</div>}>
+              <IntelligencePanel />
+            </Suspense>
+          )}
 
           {error && (
             <div className="notice pageNotice" role="status">
