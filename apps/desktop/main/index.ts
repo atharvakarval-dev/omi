@@ -11,6 +11,7 @@ import {
   shell,
   Tray,
   nativeImage,
+  session as electronSession,
 } from "electron";
 import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -39,6 +40,9 @@ let windowRef: BrowserWindow | undefined;
 let tray: Tray | undefined;
 let quitting = false;
 let shutdownStarted = false;
+let systemAudioArmed = false;
+let audioActive = false;
+let quitWaitTimer: NodeJS.Timeout | undefined;
 let agent: AgentManager;
 let sessions: DesktopSessionStore;
 let artifacts: LocalArtifactStore;
@@ -58,8 +62,37 @@ async function main(): Promise<void> {
   artifacts = new LocalArtifactStore(
     join(dataDirectory, "artifacts"),
     join(dataDirectory, "artifacts.sqlite"),
+    configuredArtifactQuotaBytes(),
   );
   await agent.start();
+  electronSession.defaultSession.setDisplayMediaRequestHandler(
+    async (request, callback) => {
+      if (
+        !systemAudioArmed ||
+        !request.audioRequested ||
+        process.platform !== "win32"
+      ) {
+        callback({});
+        return;
+      }
+      systemAudioArmed = false;
+      try {
+        const sources = await desktopCapturer.getSources({
+          types: ["screen"],
+          thumbnailSize: { width: 0, height: 0 },
+          fetchWindowIcons: false,
+        });
+        const screen = sources[0];
+        if (!screen) {
+          callback({});
+          return;
+        }
+        callback({ video: screen, audio: "loopback" });
+      } catch {
+        callback({});
+      }
+    },
+  );
   const agentConnection = agent.getConnection();
   if (agentConnection && safeStorage.isEncryptionAvailable())
     await writeFile(
@@ -80,8 +113,19 @@ async function main(): Promise<void> {
     event.preventDefault();
     shutdownStarted = true;
     quitting = true;
-    void shutdown().finally(() => app.quit());
+    if (audioActive) {
+      windowRef?.webContents.send("desktop:stop-requested");
+      quitWaitTimer = setTimeout(() => {
+        audioActive = false;
+        void completeQuit();
+      }, 15_000);
+    } else void completeQuit();
   });
+}
+
+function configuredArtifactQuotaBytes():number{
+  const megabytes=Number.parseInt(process.env.OMI_ARTIFACT_MAX_DISK_MB??"2048",10);
+  return Number.isSafeInteger(megabytes)&&megabytes>=1&&megabytes<=102400?megabytes*1024*1024:2*1024*1024*1024;
 }
 
 async function protectProtocol(): Promise<void> {
@@ -168,9 +212,16 @@ function createTray(): void {
       {
         label: sessions.active() ? "Stop session" : "Start session",
         click: () => {
-          if (sessions.active()) sessions.stop();
+          if (sessions.active()) {
+            windowRef?.show();
+            windowRef?.webContents.send("desktop:stop-requested");
+          }
           else sessions.start("Engineering session");
         },
+      },
+      {
+        label: audioActive ? "● AUDIO RECORDING" : "Audio capture is off",
+        enabled: false,
       },
       { type: "separator" },
       {
@@ -200,11 +251,300 @@ function registerHandlers(dataDirectory: string): void {
     sessions.start(typeof title === "string" ? title : ""),
   );
   ipcMain.handle("desktop:session-stop", () => sessions.stop() ?? null);
+  ipcMain.handle("desktop:audio-consent", async (_event, source: unknown) => {
+    if (!sessions.active())
+      throw new Error("Start an Omi session before recording audio.");
+    if (source !== "microphone" && source !== "system_audio")
+      throw new Error("Invalid audio source.");
+    if (source === "system_audio" && process.platform !== "win32")
+      throw new Error(
+        "System audio capture is currently supported only on Windows.",
+      );
+    const consent = await dialog.showMessageBox(windowRef!, {
+      type: "question",
+      buttons: ["Allow recording", "Cancel"],
+      defaultId: 1,
+      cancelId: 1,
+      title:
+        source === "microphone"
+          ? "Record microphone audio?"
+          : "Record system audio?",
+      message:
+        source === "microphone"
+          ? "Omi will record audio from the microphone you choose, store short audio chunks on this device, and may transcribe them locally. Recording remains visible until stopped."
+          : "Omi will record all audio output from your Windows desktop, store short audio chunks on this device, and may transcribe them locally. This can include sounds from other applications. Recording remains visible until stopped.",
+    });
+    if (consent.response !== 0) return false;
+    if (source === "system_audio") systemAudioArmed = true;
+    return true;
+  });
+  ipcMain.handle("desktop:audio-stop-complete", () => {
+    if (quitting && shutdownStarted) {
+      if (quitWaitTimer) clearTimeout(quitWaitTimer);
+      void completeQuit();
+    }
+    return true;
+  });
+  ipcMain.handle("desktop:audio-state", (_event, active: unknown) => {
+    audioActive = active === true;
+    tray?.setToolTip(
+      audioActive
+        ? "Omi Engineering Memory — AUDIO RECORDING"
+        : "Omi Engineering Memory",
+    );
+    if (tray)
+      tray.setContextMenu(
+        Menu.buildFromTemplate([
+          { label: "Open Omi", click: () => windowRef?.show() },
+          {
+            label: audioActive ? "● AUDIO RECORDING" : "Audio capture is off",
+            enabled: false,
+          },
+          {
+            label: sessions.active() ? "Stop session" : "Start session",
+            click: () => {
+              if (sessions.active()) {
+                windowRef?.show();
+                windowRef?.webContents.send("desktop:stop-requested");
+              }
+              else sessions.start("Engineering session");
+            },
+          },
+          { type: "separator" },
+          {
+            label: "Quit Omi",
+            click: () => {
+              quitting = true;
+              app.quit();
+            },
+          },
+        ]),
+      );
+    return audioActive;
+  });
+  ipcMain.handle("desktop:audio-lifecycle", (_event, input: unknown) => {
+    if (!input || typeof input !== "object")
+      throw new Error("Invalid audio lifecycle event.");
+    const data = input as {
+      sessionId?: unknown;
+      event?: unknown;
+      trackId?: unknown;
+      source?: unknown;
+      message?: unknown;
+      offsetMs?: unknown;
+    };
+    const active = sessions.active();
+    if (
+      !active ||
+      data.sessionId !== active.id ||
+      typeof data.event !== "string"
+    )
+      throw new Error("Audio capture requires the active session.");
+    const occurredAt = new Date().toISOString();
+    const source =
+      data.source === "microphone" || data.source === "system_audio"
+        ? data.source
+        : "manual";
+    const seq = sessions.timeline(active.id).length;
+    sessions.record({
+      schemaVersion: "1.0",
+      id: randomUUID(),
+      sessionId: active.id,
+      source,
+      type: `audio.capture.${data.event}`,
+      occurredAt,
+      sessionOffsetMs:
+        typeof data.offsetMs === "number" && Number.isSafeInteger(data.offsetMs)
+          ? Math.max(0, data.offsetMs)
+          : Math.max(0, Date.now() - Date.parse(active.startedAt)),
+      sequence: seq,
+      payload: {
+        ...(typeof data.trackId === "string" ? { trackId: data.trackId } : {}),
+        ...(typeof data.message === "string"
+          ? { message: data.message.slice(0, 500) }
+          : {}),
+      },
+    });
+    return true;
+  });
+  ipcMain.handle("desktop:audio-chunk", async (_event, input: unknown) => {
+    const active = sessions.active();
+    if (!active || !input || typeof input !== "object")
+      throw new Error("Audio chunk requires an active session.");
+    const data = input as {
+      sessionId?: unknown;
+      source?: unknown;
+      trackId?: unknown;
+      sequence?: unknown;
+      startOffsetMs?: unknown;
+      endOffsetMs?: unknown;
+      bytes?: unknown;
+      silent?: unknown;
+    };
+    if (
+      data.sessionId !== active.id ||
+      (data.source !== "microphone" && data.source !== "system_audio") ||
+      typeof data.trackId !== "string" ||
+      !/^[0-9a-f-]{36}$/i.test(data.trackId) ||
+      !Number.isSafeInteger(data.sequence) ||
+      !Number.isSafeInteger(data.startOffsetMs) ||
+      !Number.isSafeInteger(data.endOffsetMs) ||
+      (data.endOffsetMs as number) <= (data.startOffsetMs as number)
+    )
+      throw new Error("Audio chunk metadata is invalid.");
+    const bytes =
+      data.bytes instanceof Uint8Array
+        ? Buffer.from(data.bytes)
+        : Buffer.from([]);
+    if (
+      !bytes.length ||
+      bytes.length > 200_000 ||
+      bytes.toString("ascii", 0, 4) !== "RIFF" ||
+      bytes.toString("ascii", 8, 12) !== "WAVE"
+    )
+      throw new Error("Audio chunks must be valid WAV files under 200 KB.");
+    const capturedAt = new Date().toISOString();
+    const retentionDays = Number(process.env.OMI_ARTIFACT_RETENTION_DAYS ?? 30);
+    const retentionUntil =
+      Number.isFinite(retentionDays) && retentionDays > 0
+        ? new Date(
+            Date.now() + Math.min(retentionDays, 3650) * 86400000,
+          ).toISOString()
+        : undefined;
+    const artifact = await artifacts.store(bytes, {
+      sessionId: active.id,
+      capturedAt,
+      mimeType: "audio/wav",
+      source: data.source,
+      ...(retentionUntil ? { retentionUntil } : {}),
+    });
+    const event: SessionTimelineEvent = {
+      schemaVersion: "1.0",
+      id: randomUUID(),
+      sessionId: active.id,
+      source: data.source,
+      type: "audio.chunk.persisted",
+      occurredAt: capturedAt,
+      sessionOffsetMs: data.startOffsetMs as number,
+      sequence: sessions.timeline(active.id).length,
+      artifactId: artifact.id,
+      payload: {
+        trackId: data.trackId,
+        chunkSequence: data.sequence,
+        startOffsetMs: data.startOffsetMs,
+        endOffsetMs: data.endOffsetMs,
+        sha256: artifact.sha256,
+        byteLength: artifact.byteLength,
+        mimeType: "audio/wav",
+        silent: data.silent === true,
+        localOnly: true,
+      },
+    };
+    sessions.record(event);
+    return {
+      artifactId: artifact.id,
+      sha256: artifact.sha256,
+      byteLength: artifact.byteLength,
+      source: data.source,
+      trackId: data.trackId,
+      sequence: data.sequence,
+      startOffsetMs: data.startOffsetMs,
+      endOffsetMs: data.endOffsetMs,
+    };
+  });
+  ipcMain.handle("desktop:transcription-runtime", async () =>
+    agentRequest("/api/v1/transcription/runtime"),
+  );
+  ipcMain.handle(
+    "desktop:transcription-session",
+    async (_event, sessionId: unknown) => {
+      if (typeof sessionId !== "string" || !/^[0-9a-f-]{36}$/i.test(sessionId))
+        throw new Error("Invalid session ID.");
+      return agentRequest(`/api/v1/sessions/${sessionId}/transcription`);
+    },
+  );
+  ipcMain.handle(
+    "desktop:transcription-submit",
+    async (_event, payload: unknown) =>
+      agentRequest("/api/v1/transcription/jobs", "POST", payload),
+  );
+  ipcMain.handle("desktop:transcription-retry", async (_event, id: unknown) => {
+    if (typeof id !== "string" || !/^[0-9a-f-]{36}$/i.test(id))
+      throw new Error("Invalid transcription job ID.");
+    return agentRequest(`/api/v1/transcription/jobs/${id}/retry`, "POST", {});
+  });
+  ipcMain.handle(
+    "desktop:transcription-revise",
+    async (_event, id: unknown, text: unknown) => {
+      if (
+        typeof id !== "string" ||
+        !/^[0-9a-f-]{36}$/i.test(id) ||
+        typeof text !== "string" ||
+        text.length > 20_000
+      )
+        throw new Error("Invalid transcript revision.");
+      return agentRequest(
+        `/api/v1/transcription/segments/${id}/revisions`,
+        "POST",
+        { text },
+      );
+    },
+  );
+  ipcMain.handle("desktop:read-artifact", async (_event, id: unknown) => {
+    if (typeof id !== "string" || !/^[0-9a-f-]{36}$/i.test(id))
+      throw new Error("Invalid artifact ID.");
+    return artifacts.read(id);
+  });
   ipcMain.handle("desktop:timeline", (_event, sessionId: unknown) => {
     if (typeof sessionId !== "string" || sessionId.length > 64)
       throw new Error("Invalid session ID.");
     return sessions.timeline(sessionId);
   });
+  ipcMain.handle(
+    "desktop:session-delete",
+    async (_event, sessionId: unknown) => {
+      if (typeof sessionId !== "string" || !/^[0-9a-f-]{36}$/i.test(sessionId))
+        throw new Error("Invalid session ID.");
+      if (sessions.active()?.id === sessionId)
+        throw new Error("Stop the active session before deleting it.");
+      const existing = sessions.timeline(sessionId);
+      if (!existing.length) throw new Error("Session was not found.");
+      const consent = await dialog.showMessageBox(windowRef!, {
+        type: "warning",
+        buttons: ["Delete session and local audio", "Cancel"],
+        defaultId: 1,
+        cancelId: 1,
+        title: "Delete this session?",
+        message:
+          "This removes the session, transcript and its local audio artifacts when they are not referenced by another session. This cannot be undone.",
+      });
+      if (consent.response !== 0) return false;
+      await agentRequest(
+        `/api/v1/sessions/${sessionId}/transcription`,
+        "DELETE",
+      );
+      for (const artifact of artifacts.list(sessionId))
+        if (!sessions.hasArtifactReferenceOutside(artifact.id, sessionId))
+          await artifacts.delete(artifact.id);
+      const deleted = sessions.delete(sessionId);
+      if (deleted) artifacts.clearSessionRetention(sessionId);
+      return deleted;
+    },
+  );
+  ipcMain.handle(
+    "desktop:session-retention",
+    (_event, sessionId: unknown, days: unknown) => {
+      if (
+        typeof sessionId !== "string" ||
+        !/^[0-9a-f-]{36}$/i.test(sessionId) ||
+        !Number.isSafeInteger(days)
+      )
+        throw new Error("Invalid session retention settings.");
+      if (!sessions.timeline(sessionId).length)
+        throw new Error("Session was not found.");
+      return artifacts.setSessionRetention(sessionId, days as number);
+    },
+  );
   ipcMain.handle("desktop:capture-sources", async () => {
     if (!sessions.active())
       throw new Error("Start an Omi session before capturing a screen.");
@@ -320,11 +660,38 @@ function registerHandlers(dataDirectory: string): void {
   }));
 }
 
+async function agentRequest(
+  path: string,
+  method = "GET",
+  body?: unknown,
+): Promise<unknown> {
+  const connection = await agent.start();
+  const response = await fetch(new URL(path, connection.url), {
+    method,
+    headers: {
+      Authorization: `Bearer ${connection.token}`,
+      ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+    },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    signal: AbortSignal.timeout(30_000),
+  });
+  const result = (await response.json()) as { error?: string };
+  if (!response.ok)
+    throw new Error(
+      result.error ??
+        `Local transcription request failed (${response.status}).`,
+    );
+  return result;
+}
+
 async function shutdown(): Promise<void> {
   await agent.stop().catch(() => undefined);
   artifacts.close();
   sessions.close();
   tray?.destroy();
+}
+async function completeQuit(): Promise<void> {
+  await shutdown().finally(() => app.quit());
 }
 void main().catch((error: unknown) => {
   console.error(error);

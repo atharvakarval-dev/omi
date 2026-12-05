@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { SessionTimelineEvent } from "@omi/contracts";
+import { AudioCapture, type AudioRef } from "./audio-capture";
 
 type DesktopSession = {
   readonly id: string;
@@ -26,12 +27,47 @@ export function DesktopControls() {
   const [ramLabel, setRamLabel] = useState("");
   const [diskBytes, setDiskBytes] = useState(0);
   const [error, setError] = useState<string>();
+  const [audioRuntime, setAudioRuntime] = useState<{
+    available: boolean;
+    detail: string;
+    model?: string;
+  } | null>(null);
+  const [audioMode, setAudioMode] = useState<
+    "live" | "deferred" | "capture-only"
+  >("deferred");
+  const [chunkSeconds,setChunkSeconds]=useState<2|3|5>(3);
+  const [audioRefs, setAudioRefs] = useState<readonly AudioRef[]>([]);
+  const [audioJobs, setAudioJobs] = useState<
+    readonly { id: string; status: string; progress: number; error?: string }[]
+  >([]);
+  const [transcripts, setTranscripts] = useState<
+    readonly {
+      id: string;
+      artifactId: string;
+      startOffsetMs: number;
+      endOffsetMs: number;
+      text: string;
+      model: { provider: string };
+    }[]
+  >([]);
+  const [microphones, setMicrophones] = useState<MediaDeviceInfo[]>([]);
+  const [microphoneId, setMicrophoneId] = useState("");
+  const [audioLevels, setAudioLevels] = useState({
+    microphone: 0,
+    system_audio: 0,
+  });
+  const [recordingElapsed, setRecordingElapsed] = useState(0);
+  const [retentionDays, setRetentionDays] = useState(30);
+  const audioCapture = useRef<AudioCapture | undefined>(undefined);
+  const stopHandler = useRef<() => void>(() => undefined);
+  const audioRefsRef = useRef<AudioRef[]>([]);
+  const liveSubmitted = useRef(0);
   const refresh = async () => {
     if (!desktop) return;
     try {
       const status = await desktop.getStatus();
       setAgentState(status.agent.state);
-      setSession(status.session);
+      if (status.session) setSession(status.session);
       setModelLabel(
         status.models?.models.length
           ? `${status.models.models.length} installed model(s) · ${status.models.provider.available ? "provider ready" : "provider unavailable"}`
@@ -42,6 +78,14 @@ export function DesktopControls() {
       );
       if (status.session)
         setEvents(await desktop.getTimeline(status.session.id));
+      const targetSession = status.session ?? session;
+      if (targetSession) {
+        const transcription = await desktop
+          .getTranscriptionSession(targetSession.id)
+          .catch(() => ({ jobs: [], segments: [] }));
+        setAudioJobs(transcription.jobs as typeof audioJobs);
+        setTranscripts(transcription.segments as typeof transcripts);
+      }
       setDiskBytes((await desktop.getDiskUsage()).bytes);
       setError(undefined);
     } catch (e) {
@@ -53,13 +97,45 @@ export function DesktopControls() {
   useEffect(() => {
     if (!desktop) return;
     void refresh();
+    void desktop
+      .getTranscriptionRuntime()
+      .then(setAudioRuntime)
+      .catch(() =>
+        setAudioRuntime({
+          available: false,
+          detail: "Local transcription status is unavailable.",
+        }),
+      );
+    void navigator.mediaDevices
+      ?.enumerateDevices()
+      .then((devices) =>
+        setMicrophones(
+          devices.filter((device) => device.kind === "audioinput"),
+        ),
+      )
+      .catch(() => undefined);
     const timer = window.setInterval(() => void refresh(), 5000);
     return () => window.clearInterval(timer);
   }, []);
+  useEffect(() => desktop?.onStopRequested(() => stopHandler.current()), [desktop]);
+  useEffect(() => {
+    if (!session || session.status !== "recording") return;
+    const timer = window.setInterval(
+      () =>
+        setRecordingElapsed(
+          Math.max(0, Date.now() - Date.parse(session.startedAt)),
+        ),
+      1000,
+    );
+    return () => window.clearInterval(timer);
+  }, [session?.id, session?.startedAt, session?.status]);
   if (!desktop) return null;
   const begin = async () => {
     try {
       setSession(await desktop.startSession(title));
+      audioRefsRef.current = [];
+      setAudioRefs([]);
+      liveSubmitted.current = 0;
       await refresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not start session.");
@@ -67,12 +143,115 @@ export function DesktopControls() {
   };
   const stop = async () => {
     try {
-      await desktop.stopSession();
+      await audioCapture.current?.stop();
+      const refs = audioRefsRef.current;
+      if (audioMode === "deferred" && refs.length) {
+        const result = await desktop.submitTranscription({
+          schemaVersion: "1.0",
+          sessionId: session?.id,
+          mode: "deferred",
+          chunks: refs,
+        });
+        if (result.job) setAudioJobs((old) => [result.job, ...old]);
+      }
+      if (audioMode === "live" && liveSubmitted.current < refs.length) {
+        const result = await desktop.submitTranscription({
+          schemaVersion: "1.0",
+          sessionId: session?.id,
+          mode: "live",
+          chunks: refs.slice(liveSubmitted.current),
+        });
+        if (result.job) setAudioJobs((old) => [result.job, ...old]);
+      }
+      const ended = await desktop.stopSession();
+      if (ended) setSession(ended as DesktopSession);
+      audioCapture.current = undefined;
       setSources([]);
       setSourceId("");
       await refresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not stop session.");
+    } finally {
+      await desktop.audioStopComplete().catch(()=>undefined);
+    }
+  };
+  stopHandler.current = stop;
+  const submitLive = async (refs: readonly AudioRef[]) => {
+    if (!session || !refs.length) return;
+    const result = await desktop.submitTranscription({
+      schemaVersion: "1.0",
+      sessionId: session.id,
+      mode: "live",
+      chunks: refs,
+    });
+    if (result.job) setAudioJobs((old) => [result.job, ...old]);
+  };
+  const startAudio = async (source: "microphone" | "system_audio") => {
+    if (!session) return;
+    if (!audioCapture.current) {
+      audioCapture.current = new AudioCapture(
+        desktop,
+        session.id,
+        session.startedAt,
+        chunkSeconds,
+        (ref) => {
+          audioRefsRef.current = [...audioRefsRef.current, ref];
+          setAudioRefs(audioRefsRef.current);
+          if (
+            audioMode === "live" &&
+            audioRefsRef.current.length - liveSubmitted.current >= 10
+          ) {
+            const batch = audioRefsRef.current.slice(liveSubmitted.current);
+            liveSubmitted.current = audioRefsRef.current.length;
+            void submitLive(batch).catch((e) =>
+              setError(
+                e instanceof Error
+                  ? e.message
+                  : "Could not queue live transcription.",
+              ),
+            );
+          }
+        },
+        (kind, value) => setAudioLevels((old) => ({ ...old, [kind]: value })),
+        setError,
+      );
+    }
+    await audioCapture.current.start(source, microphoneId);
+    void navigator.mediaDevices
+      .enumerateDevices()
+      .then((devices) =>
+        setMicrophones(
+          devices.filter((device) => device.kind === "audioinput"),
+        ),
+      )
+      .catch(() => undefined);
+  };
+  const playAudio = async (artifactId: string) => {
+    try {
+      const bytes = await desktop.readArtifact(artifactId);
+      const url = URL.createObjectURL(new Blob([new Uint8Array(bytes).buffer as ArrayBuffer], { type: "audio/wav" }));
+      const player = new Audio(url);
+      player.onended = () => URL.revokeObjectURL(url);
+      await player.play();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not play audio.");
+    }
+  };
+  const correctTranscript = async (item: (typeof transcripts)[number]) => {
+    const text = window.prompt("Correct this transcript segment:", item.text);
+    if (text === null || !text.trim()) return;
+    try {
+      await desktop.reviseTranscript(item.id, text);
+      if (session) {
+        const data = await desktop.getTranscriptionSession(session.id);
+        setTranscripts(data.segments as typeof transcripts);
+      }
+    } catch (e) {
+      setError(
+        e instanceof Error
+          ? e.message
+          : "Could not save transcript correction.",
+      );
     }
   };
   const listSources = async () => {
@@ -105,8 +284,9 @@ export function DesktopControls() {
         <span className="stageTag readyTag">Agent {agentState}</span>
       </div>
       <p>
-        Manual screenshot capture is available after you start a session. Audio
-        and continuous screen monitoring remain off.
+        Audio stays on this device. Each source requires a separate
+        confirmation, and the tray and session view show when audio is
+        recording.
       </p>
       {!session ? (
         <div className="formRow">
@@ -127,52 +307,284 @@ export function DesktopControls() {
         </div>
       ) : (
         <>
-          <div className="captureControls">
-            <button className="button" onClick={() => void listSources()}>
-              Choose screen or window
-            </button>
-            {sources.length > 0 && (
-              <>
-                <select
-                  className="textInput"
-                  value={sourceId}
-                  onChange={(e) => setSourceId(e.target.value)}
-                  aria-label="Capture source"
-                >
-                  {sources.map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {item.kind}: {item.name}
-                    </option>
-                  ))}
-                </select>
+          {session.status === "recording" && (
+            <>
+              <div className="captureControls">
+                <label>
+                  Transcription mode{" "}
+                  <select
+                    className="textInput"
+                    value={audioMode}
+                    onChange={(e) =>
+                      setAudioMode(e.target.value as typeof audioMode)
+                    }
+                    aria-label="Transcription mode"
+                  >
+                    <option value="live">Live when resources permit</option>
+                    <option value="deferred">After recording</option>
+                    <option value="capture-only">Capture only</option>
+                  </select>
+                </label>
+            <label>Chunk duration <select className="textInput" value={chunkSeconds} disabled={Boolean(audioCapture.current?.count)} onChange={e=>setChunkSeconds(Number(e.target.value) as 2|3|5)} aria-label="Audio chunk duration"><option value={2}>2 seconds</option><option value={3}>3 seconds</option><option value={5}>5 seconds</option></select></label>
+                <label>
+                  Microphone{" "}
+                  <select
+                    className="textInput"
+                    value={microphoneId}
+                    onChange={(e) => setMicrophoneId(e.target.value)}
+                    aria-label="Microphone"
+                  >
+                    <option value="">System default</option>
+                    {microphones.map((device, index) => (
+                      <option key={device.deviceId} value={device.deviceId}>
+                        {device.label || `Microphone ${index + 1}`}
+                      </option>
+                    ))}
+                  </select>
+                </label>
                 <button
-                  className="button primary"
-                  onClick={() => void capture()}
+                  className="button"
+                  onClick={() => void startAudio("microphone")}
                 >
-                  Capture once
+                  Record microphone
                 </button>
-              </>
-            )}
-            <button className="button" onClick={() => void stop()}>
-              Stop session
-            </button>
+                <button
+                  className="button"
+                  disabled={!navigator.userAgent.includes("Windows")}
+                  title="Windows system audio captures desktop output from other applications too"
+                  onClick={() => void startAudio("system_audio")}
+                >
+                  Record Windows system audio
+                </button>
+                {audioCapture.current?.count ? (
+                  <>
+                    <button
+                      className="button"
+                      onClick={() => void audioCapture.current?.pause()}
+                    >
+                      Pause audio
+                    </button>
+                    <button
+                      className="button"
+                      onClick={() => void audioCapture.current?.resume()}
+                    >
+                      Resume audio
+                    </button>
+                  </>
+                ) : null}
+                <button className="button" onClick={() => void listSources()}>
+                  Choose screen or window
+                </button>
+                {sources.length > 0 && (
+                  <>
+                    <select
+                      className="textInput"
+                      value={sourceId}
+                      onChange={(e) => setSourceId(e.target.value)}
+                      aria-label="Capture source"
+                    >
+                      {sources.map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {item.kind}: {item.name}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      className="button primary"
+                      onClick={() => void capture()}
+                    >
+                      Capture once
+                    </button>
+                  </>
+                )}
+                <button className="button" onClick={() => void stop()}>
+                  Stop session
+                </button>
+              </div>
+              <div className="desktopStatus">
+                <strong
+                  style={{
+                    color: audioCapture.current?.count ? "#d14b4b" : undefined,
+                  }}
+                >
+                  {audioCapture.current?.count
+                    ? "● AUDIO RECORDING"
+                    : "Audio capture off"}
+                </strong>{" "}
+                · {Math.floor(recordingElapsed / 60000)}:
+                {String(Math.floor(recordingElapsed / 1000) % 60).padStart(
+                  2,
+                  "0",
+                )}{" "}
+                · microphone {Math.round(audioLevels.microphone * 100)}% ·
+                system {Math.round(audioLevels.system_audio * 100)}% ·{" "}
+                {audioRefs.length} saved audio chunks
+              </div>
+              <div className="timelineList">
+                {events.map((event) => (
+                  <article className="timelineEvent" key={event.id}>
+                    <strong>{event.type.replaceAll(".", " ")}</strong>
+                    <small>
+                      {new Date(event.occurredAt).toLocaleTimeString()} ·{" "}
+                      {event.sessionOffsetMs} ms
+                    </small>
+                    {event.artifactId && (
+                      <span>
+                        Local screenshot · artifact{" "}
+                        {event.artifactId.slice(0, 8)}
+                      </span>
+                    )}
+                  </article>
+                ))}
+              </div>
+            </>
+          )}
+          <div className="desktopStatus">
+            Local transcription:{" "}
+            {audioRuntime?.available
+              ? `available · ${audioRuntime.model ?? "configured model"}`
+              : (audioRuntime?.detail ?? "checking runtime…")}
           </div>
+          {session.status !== "recording" &&
+            audioMode === "capture-only" &&
+            audioRefs.length > 0 && (
+              <button
+                className="button"
+                onClick={() =>
+                  void desktop
+                    .submitTranscription({
+                      schemaVersion: "1.0",
+                      sessionId: session.id,
+                      mode: "deferred",
+                      chunks: audioRefs,
+                    })
+                    .then((result) =>
+                      setAudioJobs((old) => [result.job, ...old]),
+                    )
+                    .catch((e) =>
+                      setError(
+                        e instanceof Error
+                          ? e.message
+                          : "Could not queue transcription.",
+                      ),
+                    )
+                }
+              >
+                Transcribe saved audio
+              </button>
+            )}
           <div className="timelineList">
-            {events.map((event) => (
-              <article className="timelineEvent" key={event.id}>
-                <strong>{event.type.replaceAll(".", " ")}</strong>
+            {audioJobs.map((job) => (
+              <article className="timelineEvent" key={job.id}>
+                <strong>Transcription {job.status}</strong>
                 <small>
-                  {new Date(event.occurredAt).toLocaleTimeString()} ·{" "}
-                  {event.sessionOffsetMs} ms
+                  {Math.round(job.progress * 100)}%
+                  {job.error ? ` · ${job.error}` : ""}
                 </small>
-                {event.artifactId && (
-                  <span>
-                    Local screenshot · artifact {event.artifactId.slice(0, 8)}
-                  </span>
+                {(job.status === "failed" || job.status === "deferred") && (
+                  <button
+                    className="button"
+                    onClick={() =>
+                      void desktop
+                        .retryTranscription(job.id)
+                        .then(
+                          () =>
+                            session &&
+                            desktop
+                              .getTranscriptionSession(session.id)
+                              .then((data) =>
+                                setAudioJobs(data.jobs as typeof audioJobs),
+                              ),
+                        )
+                    }
+                  >
+                    Retry
+                  </button>
                 )}
               </article>
             ))}
           </div>
+          <div className="timelineList">
+            {transcripts.map((item) => (
+              <article className="timelineEvent" key={item.id}>
+                <strong>
+                  {new Date(
+                    Date.parse(session.startedAt) + item.startOffsetMs,
+                  ).toLocaleTimeString()}{" "}
+                  · {item.model.provider}
+                </strong>
+                <span>{item.text}</span>
+                <div className="captureControls">
+                  <button
+                    className="button"
+                    onClick={() => void playAudio(item.artifactId)}
+                  >
+                    Play audio chunk
+                  </button>
+                  <button
+                    className="button"
+                    onClick={() => void correctTranscript(item)}
+                  >
+                    Correct transcript
+                  </button>
+                </div>
+              </article>
+            ))}
+          </div>
+          {session.status !== "recording" && (
+            <button
+              className="button"
+              onClick={() =>
+                void desktop
+                  .deleteSession(session.id)
+                  .then((deleted) => {
+                    if (deleted) {
+                      setSession(null);
+                      setEvents([]);
+                      setAudioRefs([]);
+                      audioRefsRef.current = [];
+                      setAudioJobs([]);
+                      setTranscripts([]);
+                    }
+                  })
+                  .catch((e) =>
+                    setError(
+                      e instanceof Error
+                        ? e.message
+                        : "Could not delete session.",
+                    ),
+                  )
+              }
+            >
+              Delete session and local audio
+            </button>
+          )}
+          <label>
+            Keep local artifacts{" "}
+            <select
+              className="textInput"
+              value={retentionDays}
+              onChange={(e) => {
+                const days = Number(e.target.value);
+                setRetentionDays(days);
+                void desktop
+                  .setSessionRetention(session.id, days)
+                  .catch((err) =>
+                    setError(
+                      err instanceof Error
+                        ? err.message
+                        : "Could not update retention.",
+                    ),
+                  );
+              }}
+              aria-label="Artifact retention"
+            >
+              <option value={7}>7 days</option>
+              <option value={30}>30 days</option>
+              <option value={90}>90 days</option>
+              <option value={0}>Keep until deleted</option>
+            </select>
+          </label>
         </>
       )}
       <div className="desktopStatus">

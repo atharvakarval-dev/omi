@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
 export interface AgentConnection {
@@ -42,6 +43,12 @@ export class AgentManager {
         ...process.env,
         ELECTRON_RUN_AS_NODE: "1",
         OMI_DATA_DIR: this.dataDirectory,
+        OMI_ARTIFACTS_DIRECTORY: resolve(this.dataDirectory, "..", "artifacts"),
+        OMI_ARTIFACTS_DATABASE: resolve(
+          this.dataDirectory,
+          "..",
+          "artifacts.sqlite",
+        ),
         OMI_FRONTEND_ORIGINS: this.allowlistedOrigins,
         OMI_AGENT_PORT: this.port,
         OMI_FORCE_CPU: process.env.OMI_FORCE_CPU ?? "true",

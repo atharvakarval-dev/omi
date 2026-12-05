@@ -11,6 +11,7 @@ import { defaultRepositoryDatabasePath } from "@omi/repository-engine";
 import {
   DiscussionAnalysisRequestSchema,
   SessionTimelineEventSchema,
+  TranscriptionJobCreateSchema,
 } from "@omi/contracts";
 import { createIntelligenceRuntime } from "./intelligence";
 
@@ -164,6 +165,130 @@ export async function startLocalAgentServer(
       return;
     }
     if (
+      url.pathname === "/api/v1/transcription/runtime" &&
+      request.method === "GET"
+    ) {
+      respond(response, 200, await runtime.transcription.health());
+      return;
+    }
+    if (
+      url.pathname === "/api/v1/transcription/jobs" &&
+      request.method === "POST"
+    ) {
+      const parsed = TranscriptionJobCreateSchema.safeParse(
+        await readJson(request, 2 * 1024 * 1024),
+      );
+      if (!parsed.success) {
+        respond(response, 400, { error: "Invalid transcription request." });
+        return;
+      }
+      const session = localDb
+        .prepare("SELECT id FROM sessions WHERE id=?")
+        .get(parsed.data.sessionId);
+      if (!session) {
+        respond(response, 404, { error: "Session was not found." });
+        return;
+      }
+      for (const chunk of parsed.data.chunks) {
+        const artifact = runtime.artifactStore?.get(chunk.artifactId);
+        if (
+          !artifact ||
+          artifact.sessionId !== parsed.data.sessionId ||
+          artifact.source !== chunk.source ||
+          artifact.mimeType !== "audio/wav"
+        ) {
+          respond(response, 403, {
+            error:
+              "An audio artifact does not belong to this session or track source.",
+          });
+          return;
+        }
+      }
+      try {
+        const job = await runtime.transcription.submit(parsed.data);
+        respond(response, 202, { job });
+      } catch (error) {
+        respond(response, 400, {
+          error:
+            error instanceof Error
+              ? error.message
+              : "Could not queue transcription.",
+        });
+      }
+      return;
+    }
+    const transcriptionSession =
+      /^\/api\/v1\/sessions\/([0-9a-f-]{36})\/transcription$/i.exec(
+        url.pathname,
+      );
+    if (transcriptionSession && request.method === "GET") {
+      respond(response, 200, {
+        jobs: runtime.transcription.list(transcriptionSession[1]),
+        segments: runtime.transcription.segments(transcriptionSession[1]),
+      });
+      return;
+    }
+    if (transcriptionSession && request.method === "DELETE") {
+      runtime.transcription.deleteSession(transcriptionSession[1]);
+      respond(response, 200, { deleted: true });
+      return;
+    }
+    const revisionMatch =
+      /^\/api\/v1\/transcription\/segments\/([0-9a-f-]{36})\/revisions$/i.exec(
+        url.pathname,
+      );
+    if (revisionMatch && request.method === "POST") {
+      const body = await readJson(request);
+      if (
+        !body ||
+        typeof body !== "object" ||
+        !("text" in body) ||
+        typeof body.text !== "string"
+      ) {
+        respond(response, 400, { error: "Revision text is required." });
+        return;
+      }
+      try {
+        respond(response, 201, {
+          revision: runtime.transcription.revise(revisionMatch[1], body.text),
+        });
+      } catch (error) {
+        respond(response, 400, {
+          error:
+            error instanceof Error
+              ? error.message
+              : "Could not revise transcript.",
+        });
+      }
+      return;
+    }
+    const transcriptionJob =
+      /^\/api\/v1\/transcription\/jobs\/([0-9a-f-]{36})(?:\/(retry|cancel))?$/i.exec(
+        url.pathname,
+      );
+    if (transcriptionJob) {
+      const [, id, action] = transcriptionJob;
+      if (action === "retry" && request.method === "POST") {
+        const retried = runtime.transcription.retry(id!);
+        respond(response, retried ? 202 : 409, { retried });
+        return;
+      }
+      if (action === "cancel" && request.method === "POST") {
+        const cancelled = runtime.transcription.cancel(id!);
+        respond(response, cancelled ? 200 : 409, { cancelled });
+        return;
+      }
+      if (!action && request.method === "GET") {
+        const job = runtime.transcription.get(id!);
+        respond(
+          response,
+          job ? 200 : 404,
+          job ?? { error: "Transcription job not found." },
+        );
+        return;
+      }
+    }
+    if (
       url.pathname === "/api/v1/intelligence/jobs" &&
       request.method === "POST"
     ) {
@@ -282,13 +407,16 @@ function authorized(request: IncomingMessage, token: string): boolean {
   const right = Buffer.from(token);
   return left.length === right.length && timingSafeEqual(left, right);
 }
-async function readJson(request: IncomingMessage): Promise<unknown> {
+async function readJson(
+  request: IncomingMessage,
+  limit = MAX_BODY_BYTES,
+): Promise<unknown> {
   let size = 0;
   const chunks: Buffer[] = [];
   for await (const chunk of request) {
     const data = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     size += data.length;
-    if (size > MAX_BODY_BYTES)
+    if (size > limit)
       throw new Error("Request body exceeds the local API limit.");
     chunks.push(data);
   }

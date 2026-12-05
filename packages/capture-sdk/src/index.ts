@@ -1,4 +1,10 @@
-import type { CaptureConsent, SessionTimelineEvent } from "@omi/contracts";
+import type {
+  AudioCaptureEvent,
+  AudioChunk,
+  AudioTrack,
+  CaptureConsent,
+  SessionTimelineEvent,
+} from "@omi/contracts";
 
 export type CaptureCapability =
   "microphone" | "system-audio" | "screen" | "window" | "manual";
@@ -47,4 +53,25 @@ export interface CaptureSource {
 export interface ManualScreenshotCapture {
   listSources(): Promise<readonly CaptureSource[]>;
   capture(sourceId: string, sessionId: string): Promise<SessionTimelineEvent>;
+}
+
+export interface AudioCaptureConfiguration {
+  readonly microphoneDeviceId?: string;
+  readonly systemAudio: boolean;
+  readonly processingMode: "live" | "deferred" | "capture-only";
+  readonly chunkDurationMs: number;
+  readonly originalRetention: "retain" | "transcription-only";
+}
+export interface AudioCaptureProvider extends CaptureProvider {
+  readonly capabilities: readonly (CaptureCapability | "system-audio")[];
+  startAudio(
+    session: CaptureSession,
+    configuration: AudioCaptureConfiguration,
+  ): Promise<readonly AudioTrack[]>;
+  pauseAudio(): Promise<void>;
+  resumeAudio(): Promise<void>;
+  stopAudio(): Promise<{
+    readonly chunks: readonly AudioChunk[];
+    readonly events: readonly AudioCaptureEvent[];
+  }>;
 }

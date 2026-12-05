@@ -23,8 +23,10 @@
     "@omi/contracts": "workspace:*",
     "@omi/repository-engine": "workspace:*",
     "@omi/context-engine": "workspace:*",
+    "@omi/artifact-store": "workspace:*",
     "@omi/ai-providers": "workspace:*",
     "@omi/intelligence-engine": "workspace:*",
+    "@omi/transcription-engine": "workspace:*",
     "@omi/model-runtime": "workspace:*"
   },
   "devDependencies": {

@@ -20,7 +20,7 @@ export class DesktopSessionStore {
     mkdirSync(dirname(resolve(path)), { recursive: true });
     this.database = new DatabaseSync(path);
     this.database.exec(
-      "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY,title TEXT NOT NULL,started_at TEXT NOT NULL,ended_at TEXT,status TEXT NOT NULL); CREATE TABLE IF NOT EXISTS timeline_events(id TEXT PRIMARY KEY,session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,sequence INTEGER NOT NULL,event_json TEXT NOT NULL,UNIQUE(session_id,sequence));",
+      "PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY,title TEXT NOT NULL,started_at TEXT NOT NULL,ended_at TEXT,status TEXT NOT NULL); CREATE TABLE IF NOT EXISTS timeline_events(id TEXT PRIMARY KEY,session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,sequence INTEGER NOT NULL,event_json TEXT NOT NULL,UNIQUE(session_id,sequence));",
     );
     const now = new Date().toISOString();
     this.database
@@ -85,6 +85,23 @@ export class DesktopSessionStore {
         .all(sessionId) as { event_json: string }[]
     ).map((row) =>
       SessionTimelineEventSchema.parse(JSON.parse(row.event_json)),
+    );
+  }
+  hasArtifactReferenceOutside(artifactId: string, sessionId: string): boolean {
+    return Boolean(
+      this.database
+        .prepare(
+          "SELECT 1 FROM timeline_events WHERE session_id<>? AND json_extract(event_json,'$.artifactId')=? LIMIT 1",
+        )
+        .get(sessionId, artifactId),
+    );
+  }
+  delete(sessionId: string): boolean {
+    if (this.active()?.id === sessionId)
+      throw new Error("Stop the active session before deleting it.");
+    return (
+      this.database.prepare("DELETE FROM sessions WHERE id=?").run(sessionId)
+        .changes > 0
     );
   }
   close(): void {

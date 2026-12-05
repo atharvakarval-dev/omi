@@ -59,6 +59,9 @@ export class LocalArtifactStore {
     this.database.exec(
       "CREATE TABLE IF NOT EXISTS artifacts(id TEXT PRIMARY KEY,sha256 TEXT NOT NULL UNIQUE,byte_length INTEGER NOT NULL,mime_type TEXT NOT NULL,session_id TEXT NOT NULL,captured_at TEXT NOT NULL,source TEXT NOT NULL,retention_until TEXT,relative_path TEXT NOT NULL UNIQUE,created_at TEXT NOT NULL)",
     );
+    this.database.exec(
+      "CREATE TABLE IF NOT EXISTS session_retention(session_id TEXT PRIMARY KEY,retention_days INTEGER NOT NULL CHECK(retention_days BETWEEN 0 AND 3650))",
+    );
   }
 
   async store(
@@ -86,6 +89,22 @@ export class LocalArtifactStore {
       throw new Error("Artifact MIME type is not allowed.");
     if (!Number.isFinite(Date.parse(metadata.capturedAt)))
       throw new Error("Artifact capture timestamp is invalid.");
+    const retention = this.database
+      .prepare(
+        "SELECT retention_days FROM session_retention WHERE session_id=?",
+      )
+      .get(metadata.sessionId) as { retention_days: number } | undefined;
+    if (retention)
+      metadata = {
+        ...metadata,
+        retentionUntil:
+          retention.retention_days === 0
+            ? undefined
+            : new Date(
+                Date.parse(metadata.capturedAt) +
+                  retention.retention_days * 86400000,
+              ).toISOString(),
+      };
     validateSignature(bytes, metadata.mimeType);
     const sha256 = createHash("sha256").update(bytes).digest("hex");
     const existing = this.getByHash(sha256);
@@ -213,6 +232,40 @@ export class LocalArtifactStore {
     let deleted = 0;
     for (const row of rows) if (await this.delete(row.id)) deleted++;
     return deleted;
+  }
+
+  setSessionRetention(
+    sessionId: string,
+    retentionDays: number,
+    now = new Date(),
+  ): number {
+    if (
+      !sessionId ||
+      !Number.isSafeInteger(retentionDays) ||
+      retentionDays < 0 ||
+      retentionDays > 3650
+    )
+      throw new Error("Retention must be between 0 and 3650 days.");
+    const retentionUntil =
+      retentionDays === 0
+        ? null
+        : new Date(now.getTime() + retentionDays * 86400000).toISOString();
+    this.database
+      .prepare(
+        "INSERT INTO session_retention(session_id,retention_days) VALUES(?,?) ON CONFLICT(session_id) DO UPDATE SET retention_days=excluded.retention_days",
+      )
+      .run(sessionId, retentionDays);
+    return Number(
+      this.database
+        .prepare("UPDATE artifacts SET retention_until=? WHERE session_id=?")
+        .run(retentionUntil, sessionId).changes,
+    );
+  }
+
+  clearSessionRetention(sessionId: string): void {
+    this.database
+      .prepare("DELETE FROM session_retention WHERE session_id=?")
+      .run(sessionId);
   }
 
   async diskUsageBytes(): Promise<number> {
