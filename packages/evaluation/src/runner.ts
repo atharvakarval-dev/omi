@@ -45,6 +45,11 @@ export async function compareModels(options: EvaluationRunOptions) {
           engine.analyze(request),
         );
         const result = measured.value;
+        if (result.selectedModelId !== modelId || !result.generations.length) {
+          throw new Error(
+            `Evaluation case ${item.id} did not run ${modelId}; the runtime selected ${result.selectedModelId ?? "no model"} and returned ${result.generations.length} model generations. Refusing to record fallback or evidence-only output as an inference benchmark.`,
+          );
+        }
         const latencyMs = performance.now() - started;
         const cpu = cpuUsage(before);
         rows.push(

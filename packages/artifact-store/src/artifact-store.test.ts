@@ -57,4 +57,27 @@ describe("local artifact store", () => {
     await expect(store.pruneExpired()).resolves.toBe(1);
     expect(store.get(artifact.id)).toBeUndefined();
   });
+
+  it("enforces the configured total artifact quota", async () => {
+    directory = await mkdtemp(join(tmpdir(), "omi-artifact-"));
+    store = new LocalArtifactStore(
+      directory,
+      join(directory, "artifacts.sqlite"),
+      7,
+    );
+    await store.store(Buffer.from([255, 216, 255, 0]), {
+      sessionId: "session-3",
+      capturedAt: new Date().toISOString(),
+      mimeType: "image/jpeg",
+      source: "screen",
+    });
+    await expect(
+      store.store(Buffer.from([255, 216, 255, 1]), {
+        sessionId: "session-3",
+        capturedAt: new Date().toISOString(),
+        mimeType: "image/jpeg",
+        source: "screen",
+      }),
+    ).rejects.toThrow(/storage limit reached/);
+  });
 });

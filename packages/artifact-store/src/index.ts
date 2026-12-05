@@ -40,12 +40,16 @@ export interface StoredArtifact extends ArtifactMetadata {
 export class LocalArtifactStore {
   readonly rootPath: string;
   private readonly database: DatabaseSync;
+  private storeQueue: Promise<void> = Promise.resolve();
   private closed = false;
 
   constructor(
     rootPath: string,
     databasePath = resolve(rootPath, "artifacts.sqlite"),
+    private readonly maxDiskBytes = 2 * 1024 * 1024 * 1024,
   ) {
+    if (!Number.isSafeInteger(maxDiskBytes) || maxDiskBytes < 1)
+      throw new Error("Artifact storage limit must be a positive byte count.");
     mkdirSync(dirname(resolve(databasePath)), { recursive: true });
     this.rootPath = resolve(rootPath, "objects");
     this.database = new DatabaseSync(databasePath);
@@ -61,6 +65,20 @@ export class LocalArtifactStore {
     bytes: Uint8Array,
     metadata: ArtifactMetadata,
   ): Promise<StoredArtifact> {
+    const operation = this.storeQueue.then(() =>
+      this.storeInternal(bytes, metadata),
+    );
+    this.storeQueue = operation.then(
+      () => undefined,
+      () => undefined,
+    );
+    return operation;
+  }
+
+  private async storeInternal(
+    bytes: Uint8Array,
+    metadata: ArtifactMetadata,
+  ): Promise<StoredArtifact> {
     this.assertOpen();
     if (!bytes.byteLength || bytes.byteLength > 100 * 1024 * 1024)
       throw new Error("Artifact must be between 1 byte and 100 MB.");
@@ -70,6 +88,10 @@ export class LocalArtifactStore {
       throw new Error("Artifact capture timestamp is invalid.");
     validateSignature(bytes, metadata.mimeType);
     const sha256 = createHash("sha256").update(bytes).digest("hex");
+    const existing = this.getByHash(sha256);
+    if (existing) return existing;
+    if ((await this.diskUsageBytes()) + bytes.byteLength > this.maxDiskBytes)
+      throw new Error("Local artifact storage limit reached.");
     const extension = MIME_EXTENSIONS[metadata.mimeType];
     const relativePath = `${sha256.slice(0, 2)}${sep}${sha256}${extension}`;
     const finalPath = this.resolveWithinRoot(relativePath);
@@ -144,17 +166,15 @@ export class LocalArtifactStore {
 
   list(sessionId?: string): readonly StoredArtifact[] {
     this.assertOpen();
-    const rows = (
-      sessionId
-        ? this.database
-            .prepare(
-              "SELECT * FROM artifacts WHERE session_id=? ORDER BY captured_at",
-            )
-            .all(sessionId)
-        : this.database
-            .prepare("SELECT * FROM artifacts ORDER BY captured_at")
-            .all()
-    ) as unknown as ArtifactRow[];
+    const rows = (sessionId
+      ? this.database
+          .prepare(
+            "SELECT * FROM artifacts WHERE session_id=? ORDER BY captured_at",
+          )
+          .all(sessionId)
+      : this.database
+          .prepare("SELECT * FROM artifacts ORDER BY captured_at")
+          .all()) as unknown as ArtifactRow[];
     return rows.map((row) =>
       toArtifact(row, this.resolveWithinRoot(row.relative_path)),
     );

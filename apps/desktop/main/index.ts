@@ -100,10 +100,18 @@ async function protectProtocol(): Promise<void> {
         rel.startsWith("../")
       )
         return new Response("Not found", { status: 404 });
-      const source=await net.fetch(pathToFileURL(file).toString());
-      const headers=new Headers(source.headers);
-      if(decoded==="index.html")headers.set("Content-Security-Policy","default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' http://127.0.0.1:* http://localhost:*; object-src 'none'; base-uri 'self'; frame-src 'none';");
-      return new Response(source.body,{status:source.status,statusText:source.statusText,headers});
+      const source = await net.fetch(pathToFileURL(file).toString());
+      const headers = new Headers(source.headers);
+      if (decoded === "index.html")
+        headers.set(
+          "Content-Security-Policy",
+          "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' http://127.0.0.1:* http://localhost:*; object-src 'none'; base-uri 'self'; frame-src 'none';",
+        );
+      return new Response(source.body, {
+        status: source.status,
+        statusText: source.statusText,
+        headers,
+      });
     } catch {
       return new Response("Not found", { status: 404 });
     }
@@ -135,7 +143,8 @@ function createWindow(): void {
   });
   windowRef.webContents.on("will-navigate", (event, url) => {
     const allowed = process.env.ELECTRON_RENDERER_URL
-      ? new URL(url).origin === new URL(process.env.ELECTRON_RENDERER_URL).origin
+      ? new URL(url).origin ===
+        new URL(process.env.ELECTRON_RENDERER_URL).origin
       : url.startsWith("omi://app/");
     if (!allowed) event.preventDefault();
   });

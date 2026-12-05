@@ -8,7 +8,12 @@ import { resolve } from "node:path";
 const roots: string[] = [];
 afterEach(async () => {
   for (const root of roots.splice(0))
-    await rm(root, { recursive: true, force: true });
+    await rm(root, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 100,
+    });
 });
 
 async function fixture(): Promise<string> {

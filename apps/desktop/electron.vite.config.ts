@@ -7,8 +7,18 @@ export default defineConfig({
   main: {
     resolve: {
       alias: {
-        "@omi/artifact-store": resolve(here, "../../packages/artifact-store/src/index.ts"),
-        "@omi/model-runtime": resolve(here, "../../packages/model-runtime/src/hardware-profiler.ts"),
+        "@omi/artifact-store": resolve(
+          here,
+          "../../packages/artifact-store/src/index.ts",
+        ),
+        "@omi/contracts": resolve(
+          here,
+          "../../packages/contracts/src/index.ts",
+        ),
+        "@omi/model-runtime": resolve(
+          here,
+          "../../packages/model-runtime/src/hardware-profiler.ts",
+        ),
       },
     },
     build: {
@@ -18,12 +28,7 @@ export default defineConfig({
   },
   preload: {
     build: {
-      rollupOptions: { input: resolve(here, "preload/index.ts") },
-      lib: { formats: ["cjs"] },
-      rollupOptions: {
-        input: resolve(here, "preload/index.ts"),
-        output: { entryFileNames: "index.cjs" },
-      },
+      lib: { entry: resolve(here, "preload/index.ts"), formats: ["cjs"] },
       outDir: resolve(here, "dist/preload"),
     },
   },
@@ -32,7 +37,10 @@ export default defineConfig({
     plugins: [react()],
     resolve: {
       alias: {
-        "@omi/contracts": resolve(here, "../../packages/contracts/src/index.ts"),
+        "@omi/contracts": resolve(
+          here,
+          "../../packages/contracts/src/index.ts",
+        ),
       },
     },
     build: {

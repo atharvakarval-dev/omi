@@ -1,10 +1,11 @@
 # Omi
 
-Omi is a local-first engineering memory product. This pnpm/Turborepo monorepo separates the web experience, API, local repository agent, VS Code adapter, versioned contracts, and provider-neutral connector interfaces.
+Omi is a local-first engineering memory product. This pnpm workspace separates the web experience, API, local repository agent, VS Code adapter, desktop app, versioned contracts, and provider-neutral connector interfaces. Root tasks use pnpm's recursive runner so they work consistently on Windows and Unix.
 
 ## Workspace layout
 
 - apps/frontend: React web experience.
+- apps/desktop: Electron desktop shell, local-agent lifecycle, explicit screenshot capture, and local session timeline.
 - apps/backend: NestJS API, tenant-scoped event ledger, and transactional outbox.
 - apps/local-agent: local repository indexing, API registration, and retrieval CLI.
 - apps/vscode-extension: repository indexing/search and opt-in active-file context capture.
@@ -15,13 +16,15 @@ Omi is a local-first engineering memory product. This pnpm/Turborepo monorepo se
 - packages/model-runtime: hardware profiling, installed-model selection, and bounded inference scheduling.
 - packages/intelligence-engine: evidence-grounded requirements, impact proposals, validation, and local job persistence.
 - packages/evaluation: starter dataset and model comparison metrics; the initial dataset is not large enough for quality claims.
+- packages/capture-sdk: versioned capture and consent interfaces.
+- packages/artifact-store: local content-addressed media store with integrity checks and retention pruning.
 - packages/connector-sdk: IDE, repository, capture, AI, and output interfaces.
 - infrastructure/docker: local PostgreSQL/pgvector and Redis services.
 - docs: architecture and phased delivery plan.
 
 ## Requirements
 
-Node.js 24 or newer (below 27), Corepack with pnpm 12, Git, VS Code, and Docker Desktop.
+Node.js 24 or newer (below 27), Corepack with pnpm 12, Git, VS Code, and Docker Desktop for backend integration tests. Electron desktop builds target Windows NSIS; other platforms need separately validated packaging targets.
 
 ## Local setup
 
@@ -45,7 +48,15 @@ Start the local API with `corepack pnpm --filter @omi/local-agent build` followe
 
 Omi never downloads model files. Install and start Ollama or a llama.cpp server yourself, then configure `OMI_MODEL_PROVIDER=ollama` (default) or `OMI_MODEL_PROVIDER=llama-cpp`; optional variables are `OMI_OLLAMA_ENDPOINT`, `OMI_LLAMA_CPP_ENDPOINT`, and `OMI_MODEL_ID`. Provider endpoints are loopback-only unless `OMI_ALLOW_REMOTE_INFERENCE=true`; remote endpoints must use HTTPS. Remote inference sends selected discussion text and retrieved source snippets to that endpoint, so keep the opt-in disabled for local-only work. Without an installed compatible model, indexing, retrieval, and evidence-only notes remain available.
 
-The model registry includes Qwen3.5 0.8B, 2B, 4B, and 9B candidates. Weight sizes and RAM thresholds are rough scheduling estimates, not measured runtime guarantees; actual memory and quality vary by quantization, context, provider, and device. The evaluation package currently has five starter cases. Add manually adjudicated cases and run on target CPUs before recommending a model or making latency/quality claims. There is no audio, screenshot, embedding, cloud repository indexing, or autonomous code modification in this milestone.
+The model registry includes Qwen3.5 0.8B, 2B, 4B, and 9B candidates. Weight sizes and RAM thresholds are rough scheduling estimates, not measured runtime guarantees; actual memory and quality vary by quantization, context, provider, and device. There is no audio capture, embedding, cloud repository indexing, or autonomous code modification in this milestone.
+
+## Desktop sessions and local model evaluation
+
+The desktop app owns a loopback local-agent process, persists sessions and versioned timeline events locally, and offers one-time, user-confirmed screen/window screenshots. Audio capture and continuous monitoring are not enabled. Screenshot artifacts are content-addressed and stored under Electron's user-data folder; the agent database and artifact files are not uploaded. A session can be started/stopped from the desktop UI, and the VS Code extension can submit analysis requests to the local agent and open verified file references.
+
+Run the desktop shell in development with `corepack pnpm --filter @omi/desktop dev`. Build the Windows installer with `corepack pnpm --filter @omi/desktop package:win`. The package task builds all workspaces and the local-agent executable first. The packaged agent starts with CPU-only inference by default; set `OMI_FORCE_CPU=false` only when you deliberately want to permit Ollama GPU offload. Electron's renderer uses a restricted `omi://app` origin, a sandboxed preload, context isolation, and an explicit IPC allowlist.
+
+To compare models already installed in Ollama, run `corepack pnpm --filter @omi/evaluation benchmark`. It runs the five-case smoke set, sends `num_gpu=0`, samples Ollama/llama.cpp server processes, and writes measurements to `benchmarks/`. Use `-- --full` to run the 50-case fixture-grounded corpus. The larger corpus is manually reviewable but is not yet independently human-adjudicated; results must not be treated as quality claims until reviewed. Omi checks installation and never downloads missing models. The output records hardware, end-to-end latency, streamed time-to-first-token, throughput, retrieval recall, evidence validity, unsupported claims, JSON validity, and inference-process CPU/memory when the OS exposes those measurements. CPU metrics may be `null` when the server process could not be sampled.
 
 Repository indexing reports use the installation-authenticated `/api/v1/repositories/:id/snapshots` endpoint. The API stores tenant-scoped snapshot metadata and exposes `/api/v1/repositories/:id/snapshots/latest`; it never receives source text. Apply the added migration with the regular `db:migrate` command.
 
@@ -54,5 +65,7 @@ Repository indexing reports use the installation-authenticated `/api/v1/reposito
 - corepack pnpm typecheck
 - corepack pnpm test
 - corepack pnpm build
+- corepack pnpm format:check
+- git diff --check
 
 See docs/architecture.md and docs/roadmap.md for system boundaries and the remaining product phases.

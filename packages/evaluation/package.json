@@ -16,7 +16,8 @@
     "@omi/ai-providers": "workspace:*",
     "@omi/contracts": "workspace:*",
     "@omi/intelligence-engine": "workspace:*",
-    "@omi/repository-engine": "workspace:*"
+    "@omi/repository-engine": "workspace:*",
+    "@omi/model-runtime": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^24.10.0",

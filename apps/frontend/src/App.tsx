@@ -29,6 +29,7 @@ const navItems = [
 ];
 
 export function App() {
+  const desktopMode = Boolean(window.omiDesktop);
   const [readiness, setReadiness] = useState<Readiness>();
   const [error, setError] = useState<string>();
   const [activeNav, setActiveNav] = useState("Overview");
@@ -40,6 +41,7 @@ export function App() {
   const [busy, setBusy] = useState(false);
 
   const refresh = async () => {
+    if (desktopMode) return;
     try {
       setReadiness(await getReadiness());
     } catch (err) {
@@ -49,6 +51,7 @@ export function App() {
     }
   };
   const refreshWorkspace = async () => {
+    if (desktopMode) return;
     if (!token) {
       setMeetings([]);
       setRepositories([]);
@@ -70,10 +73,11 @@ export function App() {
   };
 
   useEffect(() => {
+    if (desktopMode) return;
     void refresh();
     const timer = window.setInterval(() => void refresh(), 15_000);
     return () => window.clearInterval(timer);
-  }, []);
+  }, [desktopMode]);
   useEffect(() => {
     void refreshWorkspace();
   }, [token]);
@@ -163,11 +167,13 @@ export function App() {
               }
             >
               <i />
-              {readiness?.status === "ok"
-                ? "API connected"
-                : error
-                  ? "Needs attention"
-                  : "Connecting"}
+              {desktopMode
+                ? "Local desktop mode"
+                : readiness?.status === "ok"
+                  ? "API connected"
+                  : error
+                    ? "Needs attention"
+                    : "Connecting"}
             </span>
             <button
               className="topIcon"
@@ -207,7 +213,7 @@ export function App() {
                   </button>
                 </div>
               </section>
-              {!token && (
+              {!desktopMode && !token && (
                 <ConnectCard
                   tokenDraft={tokenDraft}
                   setTokenDraft={setTokenDraft}
@@ -227,7 +233,13 @@ export function App() {
                     Source files remain on this machine. Omi stores repository
                     metadata and links your editor context to meeting notes.
                   </p>
-                  <DataList empty="No repository connected yet">
+                  <DataList
+                    empty={
+                      desktopMode
+                        ? "Index a repository from the Omi VS Code extension to see local evidence."
+                        : "No repository connected yet"
+                    }
+                  >
                     {repositories.slice(0, 5).map((repo) => (
                       <div className="dataRow" key={repo.id}>
                         <span className="repoGlyph">R</span>
@@ -258,46 +270,68 @@ export function App() {
                     </button>
                   </div>
                   <div className="serviceList">
-                    <Service
-                      label="Frontend"
-                      state="available"
-                      detail="React web app"
-                    />
-                    <Service
-                      label="Database"
-                      state={
-                        readiness?.dependencies.database === "ok"
-                          ? "ready"
-                          : readiness
-                            ? "waiting"
-                            : "starting"
-                      }
-                      detail={
-                        readiness?.dependencies.database === "ok"
-                          ? "PostgreSQL ready"
-                          : "Waiting for PostgreSQL"
-                      }
-                    />
-                    <Service
-                      label="Queue"
-                      state={
-                        readiness?.dependencies.queue === "ok"
-                          ? "ready"
-                          : readiness
-                            ? "waiting"
-                            : "starting"
-                      }
-                      detail={
-                        readiness?.dependencies.queue === "ok"
-                          ? "Redis ready"
-                          : "Waiting for Redis"
-                      }
-                    />
-                    <Service
-                      label="AI providers"
-                      state="later"
-                      detail="No provider configured"
-                    />
+                    {desktopMode ? (
+                      <>
+                        <Service
+                          label="Desktop agent"
+                          state="available"
+                          detail="Local process and SQLite session store"
+                        />
+                        <Service
+                          label="Repository intelligence"
+                          state="available"
+                          detail="Indexed and searched on this machine"
+                        />
+                        <Service
+                          label="Local inference"
+                          state="later"
+                          detail="Model status appears in the session panel"
+                        />
+                      </>
+                    ) : (
+                      <>
+                        <Service
+                          label="Frontend"
+                          state="available"
+                          detail="React web app"
+                        />
+                        <Service
+                          label="Database"
+                          state={
+                            readiness?.dependencies.database === "ok"
+                              ? "ready"
+                              : readiness
+                                ? "waiting"
+                                : "starting"
+                          }
+                          detail={
+                            readiness?.dependencies.database === "ok"
+                              ? "PostgreSQL ready"
+                              : "Waiting for PostgreSQL"
+                          }
+                        />
+                        <Service
+                          label="Queue"
+                          state={
+                            readiness?.dependencies.queue === "ok"
+                              ? "ready"
+                              : readiness
+                                ? "waiting"
+                                : "starting"
+                          }
+                          detail={
+                            readiness?.dependencies.queue === "ok"
+                              ? "Redis ready"
+                              : "Waiting for Redis"
+                          }
+                        />
+                        <Service
+                          label="AI providers"
+                          state="later"
+                          detail="No provider configured"
+                        />
+                      </>
+                    )}
                   </div>
                 </article>
                 <article className="panel widePanel">
@@ -515,7 +549,11 @@ export function App() {
           )}
 
           {activeNav === "Intelligence" && (
-            <Suspense fallback={<div className="panel">Loading local intelligence…</div>}>
+            <Suspense
+              fallback={
+                <div className="panel">Loading local intelligence…</div>
+              }
+            >
               <IntelligencePanel />
             </Suspense>
           )}
@@ -526,8 +564,8 @@ export function App() {
             </div>
           )}
           <footer>
-            Omi keeps source content local by default. Audio, screenshots, and
-            external AI processing are opt-in future integrations.
+            Omi keeps source content local by default. Screen capture requires
+            an explicit confirmation for each screenshot.
           </footer>
         </div>
       </main>

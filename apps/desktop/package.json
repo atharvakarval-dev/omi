@@ -7,6 +7,7 @@
   "scripts": {
     "dev": "electron-vite dev",
     "build": "electron-vite build",
+    "package:win": "pnpm -w build && pnpm --filter @omi/local-agent build && electron-builder --win nsis",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "lint": "prettier --check main preload electron.vite.config.ts",
     "test": "vitest run main"

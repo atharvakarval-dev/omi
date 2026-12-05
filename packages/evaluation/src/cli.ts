@@ -5,6 +5,7 @@ import { cp, mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { compareModels } from "./runner";
+import { MODEL_REGISTRY, requiredAvailableMemory } from "@omi/model-runtime";
 import {
   FIXTURE_EVALUATION_DATASET,
   STARTER_EVALUATION_DATASET,
@@ -46,6 +47,23 @@ async function main(): Promise<void> {
     throw new Error(
       `Requested models are not installed: ${missing.join(", ")}. No model downloads are performed.`,
     );
+  const { freemem, totalmem } = await import("node:os");
+  const reserveBytes = 512 * 1024 ** 2;
+  const blocked = modelIds.flatMap((id) => {
+    const candidate = MODEL_REGISTRY.find((item) => item.id === id);
+    if (!candidate) return [`${id}: no local scheduling profile exists`];
+    const required = requiredAvailableMemory(candidate) + reserveBytes;
+    return totalmem() < candidate.minimumSystemMemoryBytes ||
+      freemem() < required
+      ? [
+          `${id}: needs about ${Math.ceil(required / 1024 ** 3)} GB free for CPU-only inference`,
+        ]
+      : [];
+  });
+  if (blocked.length)
+    throw new Error(
+      `Benchmark not started because the current machine is below its safe memory budget (${(freemem() / 1024 ** 3).toFixed(1)} GB free): ${blocked.join("; ")}. Close memory-heavy applications and retry. No models were loaded or downloaded.`,
+    );
 
   const tempRoot = await mkdtemp(join(tmpdir(), "omi-model-eval-"));
   const databasePath = join(tempRoot, "repositories.sqlite");
@@ -76,8 +94,8 @@ async function main(): Promise<void> {
       platform: process.platform,
       architecture: process.arch,
       logicalCores: (await import("node:os")).availableParallelism(),
-      totalMemoryBytes: (await import("node:os")).totalmem(),
-      availableMemoryBytes: (await import("node:os")).freemem(),
+      totalMemoryBytes: totalmem(),
+      availableMemoryBytes: freemem(),
     };
     console.info(
       JSON.stringify({

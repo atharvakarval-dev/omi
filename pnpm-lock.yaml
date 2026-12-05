@@ -535,6 +535,9 @@ importers:
       '@omi/intelligence-engine':
         specifier: workspace:*
         version: link:../intelligence-engine
+      '@omi/model-runtime':
+        specifier: workspace:*
+        version: link:../model-runtime
       '@omi/repository-engine':
         specifier: workspace:*
         version: link:../repository-engine

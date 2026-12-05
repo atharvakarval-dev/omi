@@ -65,9 +65,9 @@ it("accepts ordered, schema-validated local session events", async () => {
     "Content-Type": "application/json",
   };
   const active = await fetch(base + "/api/v1/sessions/active", { headers });
-  expect((await active.json() as { session: { id: string } }).session.id).toBe(
-    sessionId,
-  );
+  expect(
+    ((await active.json()) as { session: { id: string } }).session.id,
+  ).toBe(sessionId);
   const event = {
     schemaVersion: "1.0",
     id: randomUUID(),

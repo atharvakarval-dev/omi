@@ -1,12 +1,31 @@
 import { expect, it } from "vitest";
 import type { EngineeringNote } from "@omi/contracts";
-import { FIXTURE_EVALUATION_DATASET, STARTER_EVALUATION_DATASET } from "./dataset";
+import {
+  FIXTURE_EVALUATION_DATASET,
+  STARTER_EVALUATION_DATASET,
+} from "./dataset";
 import { aggregateMetrics, measureCase } from "./metrics";
 
-it("includes fifty cases spanning each of the requested evaluation categories",()=>{
+it("includes fifty cases spanning each of the requested evaluation categories", () => {
   expect(FIXTURE_EVALUATION_DATASET).toHaveLength(50);
-  expect(new Set(FIXTURE_EVALUATION_DATASET.map((item)=>item.id)).size).toBe(50);
-  for(const category of ["frontend-only","backend-only","cross-repository","database-schema","authentication-authorization","bug-investigation","ambiguous-requirement","incorrect-reference","multiple-requirements"]){expect(FIXTURE_EVALUATION_DATASET.some((item)=>item.tags.includes(category))).toBe(true);}
+  expect(new Set(FIXTURE_EVALUATION_DATASET.map((item) => item.id)).size).toBe(
+    50,
+  );
+  for (const category of [
+    "frontend-only",
+    "backend-only",
+    "cross-repository",
+    "database-schema",
+    "authentication-authorization",
+    "bug-investigation",
+    "ambiguous-requirement",
+    "incorrect-reference",
+    "multiple-requirements",
+  ]) {
+    expect(
+      FIXTURE_EVALUATION_DATASET.some((item) => item.tags.includes(category)),
+    ).toBe(true);
+  }
 });
 
 it("measures expected-path recall and rejects unsupported change references", () => {
