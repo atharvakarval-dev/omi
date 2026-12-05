@@ -35,17 +35,16 @@ interface OmiDesktopBridge {
   stopSession(): Promise<DesktopSessionInfo | null>;
   deleteSession(sessionId: string): Promise<boolean>;
   setSessionRetention(sessionId: string, days: number): Promise<number>;
+  getSessionRetention(sessionId: string): Promise<number>;
   getTimeline(sessionId: string): Promise<readonly SessionTimelineEvent[]>;
   getCaptureSources(): Promise<readonly DesktopCaptureSource[]>;
   captureScreenshot(sourceId: string): Promise<SessionTimelineEvent | null>;
   getDiskUsage(): Promise<{ bytes: number; root: string }>;
   requestAudioConsent(source: "microphone" | "system_audio"): Promise<boolean>;
   setAudioActive(active: boolean): Promise<boolean>;
-  audioStopComplete():Promise<boolean>;
+  audioStopComplete(): Promise<boolean>;
   recordAudioLifecycle(event: unknown): Promise<boolean>;
-  persistAudioChunk(
-    chunk: unknown,
-  ): Promise<{
+  persistAudioChunk(chunk: unknown): Promise<{
     artifactId: string;
     sha256: string;
     byteLength: number;
@@ -62,9 +61,15 @@ interface OmiDesktopBridge {
     model?: string;
     detail: string;
   }>;
-  getTranscriptionSession(
-    sessionId: string,
-  ): Promise<{ jobs: readonly any[]; segments: readonly any[] }>;
+  getTranscriptionSession(sessionId: string): Promise<{
+    jobs: readonly any[];
+    segments: readonly any[];
+    revisions: readonly {
+      segmentId: string;
+      text: string;
+      revisedAt: string;
+    }[];
+  }>;
   submitTranscription(request: unknown): Promise<{ job: any }>;
   retryTranscription(jobId: string): Promise<unknown>;
   reviseTranscript(segmentId: string, text: string): Promise<unknown>;

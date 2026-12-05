@@ -16,6 +16,11 @@ const desktopApi = {
       sessionId,
       days,
     ) as Promise<number>,
+  getSessionRetention: (sessionId: string) =>
+    ipcRenderer.invoke(
+      "desktop:session-retention-get",
+      sessionId,
+    ) as Promise<number>,
   getTimeline: (sessionId: string) =>
     ipcRenderer.invoke("desktop:timeline", sessionId) as Promise<
       readonly SessionTimelineEvent[]

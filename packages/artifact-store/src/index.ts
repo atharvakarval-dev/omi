@@ -268,6 +268,15 @@ export class LocalArtifactStore {
       .run(sessionId);
   }
 
+  getSessionRetention(sessionId: string, fallbackDays = 30): number {
+    const row = this.database
+      .prepare(
+        "SELECT retention_days FROM session_retention WHERE session_id=?",
+      )
+      .get(sessionId) as { retention_days: number } | undefined;
+    return row?.retention_days ?? fallbackDays;
+  }
+
   async diskUsageBytes(): Promise<number> {
     let total = 0;
     for (const artifact of this.list()) total += artifact.byteLength;

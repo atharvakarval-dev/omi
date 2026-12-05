@@ -35,7 +35,7 @@ export function DesktopControls() {
   const [audioMode, setAudioMode] = useState<
     "live" | "deferred" | "capture-only"
   >("deferred");
-  const [chunkSeconds,setChunkSeconds]=useState<2|3|5>(3);
+  const [chunkSeconds, setChunkSeconds] = useState<2 | 3 | 5>(3);
   const [audioRefs, setAudioRefs] = useState<readonly AudioRef[]>([]);
   const [audioJobs, setAudioJobs] = useState<
     readonly { id: string; status: string; progress: number; error?: string }[]
@@ -50,6 +50,9 @@ export function DesktopControls() {
       model: { provider: string };
     }[]
   >([]);
+  const [transcriptRevisions, setTranscriptRevisions] = useState<
+    readonly { segmentId: string; text: string; revisedAt: string }[]
+  >([]);
   const [microphones, setMicrophones] = useState<MediaDeviceInfo[]>([]);
   const [microphoneId, setMicrophoneId] = useState("");
   const [audioLevels, setAudioLevels] = useState({
@@ -60,14 +63,26 @@ export function DesktopControls() {
   const [retentionDays, setRetentionDays] = useState(30);
   const audioCapture = useRef<AudioCapture | undefined>(undefined);
   const stopHandler = useRef<() => void>(() => undefined);
+  const selectedSession = useRef<DesktopSession | null>(null);
+  selectedSession.current = session;
   const audioRefsRef = useRef<AudioRef[]>([]);
   const liveSubmitted = useRef(0);
+  const livePromises = useRef<Promise<void>[]>([]);
   const refresh = async () => {
     if (!desktop) return;
     try {
       const status = await desktop.getStatus();
       setAgentState(status.agent.state);
-      if (status.session) setSession(status.session);
+      if (status.session) {
+        if (selectedSession.current?.id !== status.session.id) {
+          audioRefsRef.current = [];
+          setAudioRefs([]);
+          setAudioJobs([]);
+          setTranscripts([]);
+          setTranscriptRevisions([]);
+        }
+        setSession(status.session);
+      }
       setModelLabel(
         status.models?.models.length
           ? `${status.models.models.length} installed model(s) · ${status.models.provider.available ? "provider ready" : "provider unavailable"}`
@@ -78,16 +93,16 @@ export function DesktopControls() {
       );
       if (status.session)
         setEvents(await desktop.getTimeline(status.session.id));
-      const targetSession = status.session ?? session;
+      const targetSession = status.session ?? selectedSession.current;
       if (targetSession) {
         const transcription = await desktop
           .getTranscriptionSession(targetSession.id)
-          .catch(() => ({ jobs: [], segments: [] }));
+          .catch(() => ({ jobs: [], segments: [], revisions: [] }));
         setAudioJobs(transcription.jobs as typeof audioJobs);
         setTranscripts(transcription.segments as typeof transcripts);
+        setTranscriptRevisions(transcription.revisions);
       }
       setDiskBytes((await desktop.getDiskUsage()).bytes);
-      setError(undefined);
     } catch (e) {
       setError(
         e instanceof Error ? e.message : "Could not read desktop status.",
@@ -117,7 +132,17 @@ export function DesktopControls() {
     const timer = window.setInterval(() => void refresh(), 5000);
     return () => window.clearInterval(timer);
   }, []);
-  useEffect(() => desktop?.onStopRequested(() => stopHandler.current()), [desktop]);
+  useEffect(
+    () => desktop?.onStopRequested(() => stopHandler.current()),
+    [desktop],
+  );
+  useEffect(() => {
+    if (session && desktop)
+      void desktop
+        .getSessionRetention(session.id)
+        .then(setRetentionDays)
+        .catch(() => undefined);
+  }, [session?.id]);
   useEffect(() => {
     if (!session || session.status !== "recording") return;
     const timer = window.setInterval(
@@ -135,7 +160,13 @@ export function DesktopControls() {
       setSession(await desktop.startSession(title));
       audioRefsRef.current = [];
       setAudioRefs([]);
+      setEvents([]);
+      setAudioJobs([]);
+      setTranscripts([]);
+      setTranscriptRevisions([]);
       liveSubmitted.current = 0;
+      livePromises.current = [];
+      setError(undefined);
       await refresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not start session.");
@@ -145,23 +176,22 @@ export function DesktopControls() {
     try {
       await audioCapture.current?.stop();
       const refs = audioRefsRef.current;
-      if (audioMode === "deferred" && refs.length) {
-        const result = await desktop.submitTranscription({
-          schemaVersion: "1.0",
-          sessionId: session?.id,
-          mode: "deferred",
-          chunks: refs,
-        });
-        if (result.job) setAudioJobs((old) => [result.job, ...old]);
-      }
-      if (audioMode === "live" && liveSubmitted.current < refs.length) {
-        const result = await desktop.submitTranscription({
-          schemaVersion: "1.0",
-          sessionId: session?.id,
-          mode: "live",
-          chunks: refs.slice(liveSubmitted.current),
-        });
-        if (result.job) setAudioJobs((old) => [result.job, ...old]);
+      await Promise.allSettled(livePromises.current);
+      try {
+        if (audioMode === "deferred")
+          await queueTranscription(refs, "deferred", session?.id);
+        if (audioMode === "live" && liveSubmitted.current < refs.length)
+          await queueTranscription(
+            refs.slice(liveSubmitted.current),
+            "live",
+            session?.id,
+          );
+      } catch (e) {
+        setError(
+          e instanceof Error
+            ? e.message
+            : "Transcription could not be queued. Saved audio remains available for retry.",
+        );
       }
       const ended = await desktop.stopSession();
       if (ended) setSession(ended as DesktopSession);
@@ -172,19 +202,29 @@ export function DesktopControls() {
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not stop session.");
     } finally {
-      await desktop.audioStopComplete().catch(()=>undefined);
+      await desktop.audioStopComplete().catch(() => undefined);
     }
   };
   stopHandler.current = stop;
+  const queueTranscription = async (
+    refs: readonly AudioRef[],
+    mode: "live" | "deferred",
+    sessionId: string | undefined,
+  ) => {
+    if (!sessionId || !refs.length) return;
+    for (let start = 0; start < refs.length; start += 100) {
+      const result = await desktop.submitTranscription({
+        schemaVersion: "1.0",
+        sessionId,
+        mode,
+        chunks: refs.slice(start, start + 100),
+      });
+      if (result.job) setAudioJobs((old) => [result.job, ...old]);
+    }
+  };
   const submitLive = async (refs: readonly AudioRef[]) => {
     if (!session || !refs.length) return;
-    const result = await desktop.submitTranscription({
-      schemaVersion: "1.0",
-      sessionId: session.id,
-      mode: "live",
-      chunks: refs,
-    });
-    if (result.job) setAudioJobs((old) => [result.job, ...old]);
+    await queueTranscription(refs, "live", session.id);
   };
   const startAudio = async (source: "microphone" | "system_audio") => {
     if (!session) return;
@@ -202,14 +242,26 @@ export function DesktopControls() {
             audioRefsRef.current.length - liveSubmitted.current >= 10
           ) {
             const batch = audioRefsRef.current.slice(liveSubmitted.current);
+            const start = liveSubmitted.current;
             liveSubmitted.current = audioRefsRef.current.length;
-            void submitLive(batch).catch((e) =>
-              setError(
-                e instanceof Error
-                  ? e.message
-                  : "Could not queue live transcription.",
-              ),
-            );
+            const task = submitLive(batch).catch((e) => {
+              liveSubmitted.current = Math.min(liveSubmitted.current, start);
+              throw e;
+            });
+            livePromises.current.push(task);
+            void task
+              .catch((e) =>
+                setError(
+                  e instanceof Error
+                    ? e.message
+                    : "Could not queue live transcription.",
+                ),
+              )
+              .finally(() => {
+                livePromises.current = livePromises.current.filter(
+                  (item) => item !== task,
+                );
+              });
           }
         },
         (kind, value) => setAudioLevels((old) => ({ ...old, [kind]: value })),
@@ -229,7 +281,11 @@ export function DesktopControls() {
   const playAudio = async (artifactId: string) => {
     try {
       const bytes = await desktop.readArtifact(artifactId);
-      const url = URL.createObjectURL(new Blob([new Uint8Array(bytes).buffer as ArrayBuffer], { type: "audio/wav" }));
+      const url = URL.createObjectURL(
+        new Blob([new Uint8Array(bytes).buffer as ArrayBuffer], {
+          type: "audio/wav",
+        }),
+      );
       const player = new Audio(url);
       player.onended = () => URL.revokeObjectURL(url);
       await player.play();
@@ -238,13 +294,18 @@ export function DesktopControls() {
     }
   };
   const correctTranscript = async (item: (typeof transcripts)[number]) => {
-    const text = window.prompt("Correct this transcript segment:", item.text);
+    const currentText =
+      transcriptRevisions
+        .filter((revision) => revision.segmentId === item.id)
+        .at(-1)?.text ?? item.text;
+    const text = window.prompt("Correct this transcript segment:", currentText);
     if (text === null || !text.trim()) return;
     try {
       await desktop.reviseTranscript(item.id, text);
       if (session) {
         const data = await desktop.getTranscriptionSession(session.id);
         setTranscripts(data.segments as typeof transcripts);
+        setTranscriptRevisions(data.revisions);
       }
     } catch (e) {
       setError(
@@ -307,6 +368,24 @@ export function DesktopControls() {
         </div>
       ) : (
         <>
+          {session.status !== "recording" && (
+            <div className="formRow">
+              <input
+                className="textInput"
+                value={title}
+                maxLength={120}
+                onChange={(e) => setTitle(e.target.value)}
+                aria-label="New session title"
+              />
+              <button
+                className="button primary"
+                disabled={!title.trim()}
+                onClick={() => void begin()}
+              >
+                Start another session
+              </button>
+            </div>
+          )}
           {session.status === "recording" && (
             <>
               <div className="captureControls">
@@ -325,7 +404,22 @@ export function DesktopControls() {
                     <option value="capture-only">Capture only</option>
                   </select>
                 </label>
-            <label>Chunk duration <select className="textInput" value={chunkSeconds} disabled={Boolean(audioCapture.current?.count)} onChange={e=>setChunkSeconds(Number(e.target.value) as 2|3|5)} aria-label="Audio chunk duration"><option value={2}>2 seconds</option><option value={3}>3 seconds</option><option value={5}>5 seconds</option></select></label>
+                <label>
+                  Chunk duration{" "}
+                  <select
+                    className="textInput"
+                    value={chunkSeconds}
+                    disabled={Boolean(audioCapture.current?.count)}
+                    onChange={(e) =>
+                      setChunkSeconds(Number(e.target.value) as 2 | 3 | 5)
+                    }
+                    aria-label="Audio chunk duration"
+                  >
+                    <option value={2}>2 seconds</option>
+                    <option value={3}>3 seconds</option>
+                    <option value={5}>5 seconds</option>
+                  </select>
+                </label>
                 <label>
                   Microphone{" "}
                   <select
@@ -430,7 +524,9 @@ export function DesktopControls() {
                     </small>
                     {event.artifactId && (
                       <span>
-                        Local screenshot · artifact{" "}
+                        {event.type.startsWith("audio.")
+                          ? "Local audio · artifact "
+                          : "Local screenshot · artifact "}
                         {event.artifactId.slice(0, 8)}
                       </span>
                     )}
@@ -446,31 +542,25 @@ export function DesktopControls() {
               : (audioRuntime?.detail ?? "checking runtime…")}
           </div>
           {session.status !== "recording" &&
-            audioMode === "capture-only" &&
-            audioRefs.length > 0 && (
+            audioRefs.length > 0 &&
+            audioJobs.length === 0 && (
               <button
                 className="button"
                 onClick={() =>
-                  void desktop
-                    .submitTranscription({
-                      schemaVersion: "1.0",
-                      sessionId: session.id,
-                      mode: "deferred",
-                      chunks: audioRefs,
-                    })
-                    .then((result) =>
-                      setAudioJobs((old) => [result.job, ...old]),
-                    )
-                    .catch((e) =>
-                      setError(
-                        e instanceof Error
-                          ? e.message
-                          : "Could not queue transcription.",
-                      ),
-                    )
+                  void queueTranscription(
+                    audioRefs,
+                    "deferred",
+                    session.id,
+                  ).catch((e) =>
+                    setError(
+                      e instanceof Error
+                        ? e.message
+                        : "Could not queue transcription.",
+                    ),
+                  )
                 }
               >
-                Transcribe saved audio
+                Queue saved audio for transcription
               </button>
             )}
           <div className="timelineList">
@@ -513,7 +603,11 @@ export function DesktopControls() {
                   ).toLocaleTimeString()}{" "}
                   · {item.model.provider}
                 </strong>
-                <span>{item.text}</span>
+                <span>
+                  {transcriptRevisions
+                    .filter((revision) => revision.segmentId === item.id)
+                    .at(-1)?.text ?? item.text}
+                </span>
                 <div className="captureControls">
                   <button
                     className="button"
@@ -545,6 +639,7 @@ export function DesktopControls() {
                       audioRefsRef.current = [];
                       setAudioJobs([]);
                       setTranscripts([]);
+                      setTranscriptRevisions([]);
                     }
                   })
                   .catch((e) =>

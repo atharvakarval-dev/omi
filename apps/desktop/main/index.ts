@@ -18,7 +18,12 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { isAbsolute, relative, resolve, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { LocalArtifactStore } from "@omi/artifact-store";
-import type { SessionTimelineEvent } from "@omi/contracts";
+import {
+  AudioCaptureEventSchema,
+  AudioChunkSchema,
+  AudioTrackSchema,
+  type SessionTimelineEvent,
+} from "@omi/contracts";
 import { profileHardware } from "@omi/model-runtime";
 import { AgentManager } from "./agent-manager";
 import { DesktopSessionStore } from "./session-store";
@@ -42,6 +47,9 @@ let quitting = false;
 let shutdownStarted = false;
 let systemAudioArmed = false;
 let audioActive = false;
+let systemAudioArmTimer: NodeJS.Timeout | undefined;
+let microphoneConsentGranted = false;
+let microphoneConsentTimer: NodeJS.Timeout | undefined;
 let quitWaitTimer: NodeJS.Timeout | undefined;
 let agent: AgentManager;
 let sessions: DesktopSessionStore;
@@ -64,7 +72,58 @@ async function main(): Promise<void> {
     join(dataDirectory, "artifacts.sqlite"),
     configuredArtifactQuotaBytes(),
   );
+  await artifacts.pruneExpired();
   await agent.start();
+  electronSession.defaultSession.setPermissionCheckHandler(
+    (contents, permission, _origin, details) => {
+      if (contents !== windowRef?.webContents) return false;
+      const permissionName = permission as string;
+      const mediaTypes =
+        (details as { mediaTypes?: string[] }).mediaTypes ?? [];
+      if (permissionName === "media")
+        return (
+          (mediaTypes.includes("audio") && microphoneConsentGranted) ||
+          (mediaTypes.length === 0 &&
+            systemAudioArmed &&
+            process.platform === "win32")
+        );
+      if (permissionName === "display-capture")
+        return systemAudioArmed && process.platform === "win32";
+      return false;
+    },
+  );
+  electronSession.defaultSession.setPermissionRequestHandler(
+    (contents, permission, callback, details) => {
+      if (contents !== windowRef?.webContents) return callback(false);
+      const permissionName = permission as string;
+      const mediaTypes =
+        (details as { mediaTypes?: string[] }).mediaTypes ?? [];
+      if (
+        permissionName === "media" &&
+        mediaTypes.includes("audio") &&
+        !mediaTypes.includes("video") &&
+        microphoneConsentGranted
+      ) {
+        microphoneConsentGranted = false;
+        if (microphoneConsentTimer) clearTimeout(microphoneConsentTimer);
+        return callback(true);
+      }
+      if (
+        permissionName === "display-capture" &&
+        systemAudioArmed &&
+        process.platform === "win32"
+      )
+        return callback(true);
+      if (
+        permissionName === "media" &&
+        mediaTypes.length === 0 &&
+        systemAudioArmed &&
+        process.platform === "win32"
+      )
+        return callback(true);
+      return callback(false);
+    },
+  );
   electronSession.defaultSession.setDisplayMediaRequestHandler(
     async (request, callback) => {
       if (
@@ -76,6 +135,7 @@ async function main(): Promise<void> {
         return;
       }
       systemAudioArmed = false;
+      if (systemAudioArmTimer) clearTimeout(systemAudioArmTimer);
       try {
         const sources = await desktopCapturer.getSources({
           types: ["screen"],
@@ -123,9 +183,16 @@ async function main(): Promise<void> {
   });
 }
 
-function configuredArtifactQuotaBytes():number{
-  const megabytes=Number.parseInt(process.env.OMI_ARTIFACT_MAX_DISK_MB??"2048",10);
-  return Number.isSafeInteger(megabytes)&&megabytes>=1&&megabytes<=102400?megabytes*1024*1024:2*1024*1024*1024;
+function configuredArtifactQuotaBytes(): number {
+  const megabytes = Number.parseInt(
+    process.env.OMI_ARTIFACT_MAX_DISK_MB ?? "2048",
+    10,
+  );
+  return Number.isSafeInteger(megabytes) &&
+    megabytes >= 1 &&
+    megabytes <= 102400
+    ? megabytes * 1024 * 1024
+    : 2 * 1024 * 1024 * 1024;
 }
 
 async function protectProtocol(): Promise<void> {
@@ -204,7 +271,7 @@ function createWindow(): void {
 }
 
 function createTray(): void {
-  tray = new Tray(nativeImage.createEmpty());
+  tray = new Tray(recordingTrayIcon(audioActive));
   tray.setToolTip("Omi Engineering Memory");
   tray.setContextMenu(
     Menu.buildFromTemplate([
@@ -215,8 +282,7 @@ function createTray(): void {
           if (sessions.active()) {
             windowRef?.show();
             windowRef?.webContents.send("desktop:stop-requested");
-          }
-          else sessions.start("Engineering session");
+          } else sessions.start("Engineering session");
         },
       },
       {
@@ -275,7 +341,19 @@ function registerHandlers(dataDirectory: string): void {
           : "Omi will record all audio output from your Windows desktop, store short audio chunks on this device, and may transcribe them locally. This can include sounds from other applications. Recording remains visible until stopped.",
     });
     if (consent.response !== 0) return false;
-    if (source === "system_audio") systemAudioArmed = true;
+    if (source === "system_audio") {
+      systemAudioArmed = true;
+      if (systemAudioArmTimer) clearTimeout(systemAudioArmTimer);
+      systemAudioArmTimer = setTimeout(() => {
+        systemAudioArmed = false;
+      }, 30_000);
+    } else {
+      microphoneConsentGranted = true;
+      if (microphoneConsentTimer) clearTimeout(microphoneConsentTimer);
+      microphoneConsentTimer = setTimeout(() => {
+        microphoneConsentGranted = false;
+      }, 30_000);
+    }
     return true;
   });
   ipcMain.handle("desktop:audio-stop-complete", () => {
@@ -287,6 +365,7 @@ function registerHandlers(dataDirectory: string): void {
   });
   ipcMain.handle("desktop:audio-state", (_event, active: unknown) => {
     audioActive = active === true;
+    tray?.setImage(recordingTrayIcon(audioActive));
     tray?.setToolTip(
       audioActive
         ? "Omi Engineering Memory — AUDIO RECORDING"
@@ -306,8 +385,7 @@ function registerHandlers(dataDirectory: string): void {
               if (sessions.active()) {
                 windowRef?.show();
                 windowRef?.webContents.send("desktop:stop-requested");
-              }
-              else sessions.start("Engineering session");
+              } else sessions.start("Engineering session");
             },
           },
           { type: "separator" },
@@ -345,24 +423,51 @@ function registerHandlers(dataDirectory: string): void {
       data.source === "microphone" || data.source === "system_audio"
         ? data.source
         : "manual";
+    const audioEvent = AudioCaptureEventSchema.parse({
+      schemaVersion: "1.0",
+      event: data.event,
+      sessionId: active.id,
+      ...(typeof data.trackId === "string" ? { trackId: data.trackId } : {}),
+      ...(source === "manual" ? {} : { source }),
+      occurredAt,
+      sessionOffsetMs:
+        typeof data.offsetMs === "number" && Number.isSafeInteger(data.offsetMs)
+          ? Math.max(0, data.offsetMs)
+          : Math.max(0, Date.now() - Date.parse(active.startedAt)),
+      ...(typeof data.message === "string"
+        ? { message: data.message.slice(0, 500) }
+        : {}),
+    });
+    const track =
+      audioEvent.event === "started" && audioEvent.trackId && audioEvent.source
+        ? AudioTrackSchema.parse({
+            schemaVersion: "1.0",
+            id: audioEvent.trackId,
+            sessionId: active.id,
+            source: audioEvent.source,
+            label:
+              audioEvent.source === "microphone"
+                ? "Microphone"
+                : "Windows system output",
+            sampleRateHz: 16_000,
+            channels: 1,
+            startedAt: occurredAt,
+          })
+        : undefined;
     const seq = sessions.timeline(active.id).length;
     sessions.record({
       schemaVersion: "1.0",
       id: randomUUID(),
       sessionId: active.id,
       source,
-      type: `audio.capture.${data.event}`,
+      type: `audio.capture.${audioEvent.event}`,
       occurredAt,
-      sessionOffsetMs:
-        typeof data.offsetMs === "number" && Number.isSafeInteger(data.offsetMs)
-          ? Math.max(0, data.offsetMs)
-          : Math.max(0, Date.now() - Date.parse(active.startedAt)),
+      sessionOffsetMs: audioEvent.sessionOffsetMs,
       sequence: seq,
       payload: {
-        ...(typeof data.trackId === "string" ? { trackId: data.trackId } : {}),
-        ...(typeof data.message === "string"
-          ? { message: data.message.slice(0, 500) }
-          : {}),
+        ...(audioEvent.trackId ? { trackId: audioEvent.trackId } : {}),
+        ...(audioEvent.message ? { message: audioEvent.message } : {}),
+        ...(track ? { track } : {}),
       },
     });
     return true;
@@ -387,9 +492,12 @@ function registerHandlers(dataDirectory: string): void {
       typeof data.trackId !== "string" ||
       !/^[0-9a-f-]{36}$/i.test(data.trackId) ||
       !Number.isSafeInteger(data.sequence) ||
+      (data.sequence as number) < 0 ||
       !Number.isSafeInteger(data.startOffsetMs) ||
+      (data.startOffsetMs as number) < 0 ||
       !Number.isSafeInteger(data.endOffsetMs) ||
-      (data.endOffsetMs as number) <= (data.startOffsetMs as number)
+      (data.endOffsetMs as number) <= (data.startOffsetMs as number) ||
+      (data.endOffsetMs as number) > 24 * 60 * 60 * 1000
     )
       throw new Error("Audio chunk metadata is invalid.");
     const bytes =
@@ -418,6 +526,20 @@ function registerHandlers(dataDirectory: string): void {
       source: data.source,
       ...(retentionUntil ? { retentionUntil } : {}),
     });
+    const audioChunk = AudioChunkSchema.parse({
+      schemaVersion: "1.0",
+      id: randomUUID(),
+      sessionId: active.id,
+      trackId: data.trackId,
+      artifactId: artifact.id,
+      sequence: data.sequence,
+      startOffsetMs: data.startOffsetMs,
+      endOffsetMs: data.endOffsetMs,
+      sampleRateHz: 16_000,
+      channels: 1,
+      sha256: artifact.sha256,
+      byteLength: artifact.byteLength,
+    });
     const event: SessionTimelineEvent = {
       schemaVersion: "1.0",
       id: randomUUID(),
@@ -429,12 +551,7 @@ function registerHandlers(dataDirectory: string): void {
       sequence: sessions.timeline(active.id).length,
       artifactId: artifact.id,
       payload: {
-        trackId: data.trackId,
-        chunkSequence: data.sequence,
-        startOffsetMs: data.startOffsetMs,
-        endOffsetMs: data.endOffsetMs,
-        sha256: artifact.sha256,
-        byteLength: artifact.byteLength,
+        chunk: audioChunk,
         mimeType: "audio/wav",
         silent: data.silent === true,
         localOnly: true,
@@ -543,6 +660,26 @@ function registerHandlers(dataDirectory: string): void {
       if (!sessions.timeline(sessionId).length)
         throw new Error("Session was not found.");
       return artifacts.setSessionRetention(sessionId, days as number);
+    },
+  );
+  ipcMain.handle(
+    "desktop:session-retention-get",
+    (_event, sessionId: unknown) => {
+      if (
+        typeof sessionId !== "string" ||
+        !/^[0-9a-f-]{36}$/i.test(sessionId) ||
+        !sessions.timeline(sessionId).length
+      )
+        throw new Error("Invalid session ID.");
+      const configured = Number.parseInt(
+        process.env.OMI_ARTIFACT_RETENTION_DAYS ?? "30",
+        10,
+      );
+      const fallback =
+        Number.isSafeInteger(configured) && configured > 0
+          ? Math.min(configured, 3650)
+          : 0;
+      return artifacts.getSessionRetention(sessionId, fallback);
     },
   );
   ipcMain.handle("desktop:capture-sources", async () => {
@@ -658,6 +795,14 @@ function registerHandlers(dataDirectory: string): void {
     bytes: await artifacts.diskUsageBytes(),
     root: join(dataDirectory, "artifacts"),
   }));
+}
+
+function recordingTrayIcon(recording: boolean) {
+  const color = recording ? "#ef4444" : "#64748b";
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32"><circle cx="16" cy="16" r="12" fill="${color}"/><circle cx="16" cy="16" r="4" fill="#fff"/></svg>`;
+  return nativeImage.createFromDataURL(
+    `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`,
+  );
 }
 
 async function agentRequest(

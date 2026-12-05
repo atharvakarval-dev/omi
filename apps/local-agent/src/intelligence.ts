@@ -51,6 +51,15 @@ export function createIntelligenceRuntime(
   });
   const store = new IntelligenceJobStore(repositories.getDatabase().getDb());
   const jobs = new IntelligenceJobRunner(store, intelligence);
+  const configuredWhisperMemoryMb = Number(
+    process.env.OMI_WHISPER_MEMORY_MB ?? 1536,
+  );
+  const whisperMemoryMb =
+    Number.isSafeInteger(configuredWhisperMemoryMb) &&
+    configuredWhisperMemoryMb >= 256 &&
+    configuredWhisperMemoryMb <= 65536
+      ? configuredWhisperMemoryMb
+      : 1536;
   const artifactStore = process.env.OMI_ARTIFACTS_DIRECTORY
     ? new LocalArtifactStore(
         process.env.OMI_ARTIFACTS_DIRECTORY,
@@ -66,6 +75,16 @@ export function createIntelligenceRuntime(
         throw new Error("Desktop audio artifacts are unavailable.");
       return artifactStore.read(artifactId);
     },
+    {
+      estimatedMemoryBytes: whisperMemoryMb * 1024 * 1024,
+      beforeInference: async (signal) => {
+        if (providerId !== "ollama" || allowRemote) return;
+        const installed = await provider.discoverModels(signal);
+        for (const model of installed)
+          if (/^qwen3\.5:/i.test(model.id))
+            await intelligence.unload(model.id, signal);
+      },
+    },
   );
   return {
     repositories,
@@ -76,8 +95,8 @@ export function createIntelligenceRuntime(
     transcription,
     artifactStore,
     async close() {
+      await transcription.close();
       await scheduler.dispose();
-      transcription.close();
       await intelligence.unload().catch(() => undefined);
       artifactStore?.close();
       repositories.close();

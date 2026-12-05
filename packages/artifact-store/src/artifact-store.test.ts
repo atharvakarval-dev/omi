@@ -84,12 +84,27 @@ describe("local artifact store", () => {
   it("applies and persists per-session retention rules", async () => {
     directory = await mkdtemp(join(tmpdir(), "omi-artifact-retention-"));
     store = new LocalArtifactStore(directory);
-    const sessionId="d4e1d0a2-479f-4d08-967e-687f166c3638";
-    store.setSessionRetention(sessionId,7,new Date("2026-01-01T00:00:00.000Z"));
-    const artifact=await store.store(Buffer.from([255,216,255,1]),{sessionId,capturedAt:"2026-01-02T00:00:00.000Z",mimeType:"image/jpeg",source:"manual"});
+    const sessionId = "d4e1d0a2-479f-4d08-967e-687f166c3638";
+    store.setSessionRetention(
+      sessionId,
+      7,
+      new Date("2026-01-01T00:00:00.000Z"),
+    );
+    const artifact = await store.store(Buffer.from([255, 216, 255, 1]), {
+      sessionId,
+      capturedAt: "2026-01-02T00:00:00.000Z",
+      mimeType: "image/jpeg",
+      source: "manual",
+    });
     expect(artifact.retentionUntil).toBe("2026-01-09T00:00:00.000Z");
-    store.setSessionRetention(sessionId,0);
-    const retained=await store.store(Buffer.from([255,216,255,2]),{sessionId,capturedAt:new Date().toISOString(),mimeType:"image/jpeg",source:"manual",retentionUntil:new Date(Date.now()+1000).toISOString()});
+    store.setSessionRetention(sessionId, 0);
+    const retained = await store.store(Buffer.from([255, 216, 255, 2]), {
+      sessionId,
+      capturedAt: new Date().toISOString(),
+      mimeType: "image/jpeg",
+      source: "manual",
+      retentionUntil: new Date(Date.now() + 1000).toISOString(),
+    });
     expect(retained.retentionUntil).toBeUndefined();
   });
 });

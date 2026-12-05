@@ -88,13 +88,19 @@ export class DesktopSessionStore {
     );
   }
   hasArtifactReferenceOutside(artifactId: string, sessionId: string): boolean {
-    return Boolean(
-      this.database
-        .prepare(
-          "SELECT 1 FROM timeline_events WHERE session_id<>? AND json_extract(event_json,'$.artifactId')=? LIMIT 1",
-        )
-        .get(sessionId, artifactId),
-    );
+    const rows = this.database
+      .prepare("SELECT event_json FROM timeline_events WHERE session_id<>?")
+      .all(sessionId) as { event_json: string }[];
+    return rows.some((row) => {
+      try {
+        return (
+          (JSON.parse(row.event_json) as { artifactId?: unknown })
+            .artifactId === artifactId
+        );
+      } catch {
+        return false;
+      }
+    });
   }
   delete(sessionId: string): boolean {
     if (this.active()?.id === sessionId)

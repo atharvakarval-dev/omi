@@ -15,7 +15,7 @@ let db: DatabaseSync | undefined;
 let engine: TranscriptionEngine | undefined;
 let scheduler: ResourceScheduler | undefined;
 afterEach(async () => {
-  engine?.close();
+  await engine?.close();
   await scheduler?.dispose();
   db?.close();
   if (directory) await rm(directory, { recursive: true, force: true });
@@ -31,6 +31,28 @@ const waitFor = async (predicate: () => boolean) => {
   }
   throw new Error("Timed out waiting for transcription job.");
 };
+function pcmWav() {
+  const bytes = new Uint8Array(44 + 96_000);
+  const view = new DataView(bytes.buffer);
+  const put = (offset: number, value: string) => {
+    for (let i = 0; i < value.length; i++)
+      bytes[offset + i] = value.charCodeAt(i);
+  };
+  put(0, "RIFF");
+  view.setUint32(4, bytes.length - 8, true);
+  put(8, "WAVE");
+  put(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, 16_000, true);
+  view.setUint32(28, 32_000, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  put(36, "data");
+  view.setUint32(40, 96_000, true);
+  return bytes;
+}
 
 describe("local transcription engine", () => {
   it("persists mock timestamped segments and immutable corrections", async () => {
@@ -55,7 +77,7 @@ describe("local transcription engine", () => {
       db,
       scheduler,
       provider,
-      async () => new Uint8Array([1, 2, 3]),
+      async () => pcmWav(),
       { estimatedMemoryBytes: 1 },
     );
     const sessionId = "9f9e0ad5-4f54-4fdd-a5bf-2e11e0528926",
@@ -84,6 +106,62 @@ describe("local transcription engine", () => {
       "Connect the UI to the API",
     );
     expect(engine.revisions(segment.id)).toHaveLength(1);
+  });
+  it("batches bounded chunks per track and maps timestamps back to their artifact", async () => {
+    directory = await mkdtemp(join(tmpdir(), "omi-transcription-batch-"));
+    db = new DatabaseSync(join(directory, "local.sqlite"));
+    scheduler = new ResourceScheduler({
+      availableMemory: () => 8 * 1024 ** 3,
+      reservedMemoryBytes: 0,
+    });
+    let calls = 0;
+    const provider: TranscriptionProvider = {
+      id: "mock",
+      async discover() {
+        return { available: true, detail: "ready" };
+      },
+      async transcribe() {
+        calls++;
+        return [{ startMs: 3500, endMs: 4200, text: "second audio chunk" }];
+      },
+    };
+    engine = new TranscriptionEngine(
+      db,
+      scheduler,
+      provider,
+      async () => pcmWav(),
+      { estimatedMemoryBytes: 1 },
+    );
+    const sessionId = "c4a46d55-7d6b-4aef-ab48-da7e0d495bdd",
+      trackId = "cb645f01-0673-47ef-9ae8-c2134948d66a",
+      first = "cb5f9215-5b7e-4a04-8931-2b7f4fa5c73f",
+      second = "6716acac-1dae-4351-99dc-f764166919f4";
+    const job = await engine.submit({
+      sessionId,
+      mode: "deferred",
+      chunks: [
+        {
+          artifactId: first,
+          trackId,
+          source: "microphone",
+          startOffsetMs: 4000,
+          endOffsetMs: 7000,
+        },
+        {
+          artifactId: second,
+          trackId,
+          source: "microphone",
+          startOffsetMs: 7000,
+          endOffsetMs: 10000,
+        },
+      ],
+    });
+    await waitFor(() => engine!.get(job.id)?.status === "completed");
+    const result = engine.segments(sessionId)[0]!;
+    expect(calls).toBe(1);
+    expect(result.artifactId).toBe(second);
+    expect(result.startOffsetMs).toBe(7500);
+    expect(result.endOffsetMs).toBe(8200);
   });
   it("recovers interrupted running jobs and reports an unconfigured runtime", async () => {
     directory = await mkdtemp(join(tmpdir(), "omi-transcription-recovery-"));

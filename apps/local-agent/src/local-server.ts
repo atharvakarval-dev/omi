@@ -225,6 +225,7 @@ export async function startLocalAgentServer(
       respond(response, 200, {
         jobs: runtime.transcription.list(transcriptionSession[1]),
         segments: runtime.transcription.segments(transcriptionSession[1]),
+        revisions: runtime.transcription.allRevisions(transcriptionSession[1]),
       });
       return;
     }

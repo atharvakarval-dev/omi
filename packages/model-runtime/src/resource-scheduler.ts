@@ -5,6 +5,7 @@ export interface ScheduleOptions {
   readonly priority?: JobPriority;
   readonly estimatedMemoryBytes: number;
   readonly signal?: AbortSignal;
+  readonly prepare?: (signal: AbortSignal) => Promise<void>;
 }
 export type ScheduleResult<T> =
   | { readonly state: "completed"; readonly value: T }
@@ -112,13 +113,26 @@ export class ResourceScheduler {
       this.queue.length
     ) {
       const entry = this.queue.shift()!;
+      this.running.set(entry.id, entry.controller);
+      try {
+        await entry.options.prepare?.(entry.controller.signal);
+      } catch (error) {
+        this.running.delete(entry.id);
+        entry.reject(error);
+        continue;
+      }
+      if (entry.controller.signal.aborted) {
+        this.running.delete(entry.id);
+        entry.reject(entry.controller.signal.reason);
+        continue;
+      }
       const free = (this.options.availableMemory ?? freemem)();
       const reserve = this.options.reservedMemoryBytes ?? 512 * 1024 ** 2;
       if (free < entry.options.estimatedMemoryBytes + reserve) {
+        this.running.delete(entry.id);
         entry.resolve({ state: "deferred" });
         continue;
       }
-      this.running.set(entry.id, entry.controller);
       void entry
         .task(entry.controller.signal)
         .then(
