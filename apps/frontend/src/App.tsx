@@ -1,6 +1,7 @@
 import { Children, useEffect, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import type { Readiness } from "@omi/contracts";
+import { IntelligencePanel } from "./IntelligencePanel";
 import {
   createMeeting,
   getInstallationToken,
@@ -18,6 +19,7 @@ const navItems = [
   { label: "Meetings", icon: "M" },
   { label: "Repositories", icon: "R" },
   { label: "Search", icon: "S" },
+  { label: "Intelligence", icon: "I" },
 ];
 
 export function App() {
@@ -504,6 +506,8 @@ export function App() {
               </article>
             </section>
           )}
+
+          {activeNav === "Intelligence" && <IntelligencePanel />}
 
           {error && (
             <div className="notice pageNotice" role="status">

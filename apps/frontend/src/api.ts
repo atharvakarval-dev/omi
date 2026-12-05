@@ -1,7 +1,9 @@
-import { ReadinessSchema, type Readiness } from "@omi/contracts";
+import { IntelligenceJobSchema, ReadinessSchema, type DiscussionAnalysisRequest, type IntelligenceJob, type Readiness } from "@omi/contracts";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "/api/v1";
 const TOKEN_KEY = "omi.installationToken";
+const LOCAL_AGENT_TOKEN_KEY = "omi.localAgentToken";
+const LOCAL_AGENT_URL_KEY = "omi.localAgentUrl";
 
 export interface Meeting {
   id: string;
@@ -17,6 +19,31 @@ export interface Repository {
   defaultBranch?: string | null;
   createdAt: string;
 }
+export interface LocalRepository { repositoryId: string; name: string; frameworks: readonly string[]; }
+export interface LocalAgentModels { provider: { available: boolean; detail?: string; providerId: string }; models: readonly { id: string; displayName: string; local: boolean }[]; hardware: { architecture: string; logicalCores: number; totalMemoryBytes: number; availableMemoryBytes: number; gpus: readonly unknown[] }; }
+
+export function getLocalAgentToken(): string { return sessionStorage.getItem(LOCAL_AGENT_TOKEN_KEY) ?? ""; }
+export function saveLocalAgentToken(value: string): void { if (value.trim()) sessionStorage.setItem(LOCAL_AGENT_TOKEN_KEY,value.trim()); else sessionStorage.removeItem(LOCAL_AGENT_TOKEN_KEY); }
+export function getLocalAgentUrl(): string { return sessionStorage.getItem(LOCAL_AGENT_URL_KEY) ?? "http://127.0.0.1:4711"; }
+export function saveLocalAgentUrl(value: string): void { sessionStorage.setItem(LOCAL_AGENT_URL_KEY,value.trim().replace(/\/$/,"")); }
+
+async function localAgentRequest<T>(path: string, method = "GET", body?: unknown): Promise<T> {
+  const token = getLocalAgentToken(); if (!token) throw new Error("Enter the local-agent token printed when you start omi-agent serve.");
+  const base = new URL(getLocalAgentUrl());
+  if (!["127.0.0.1", "localhost", "[::1]"].includes(base.hostname.toLowerCase())) throw new Error("The local agent URL must point to this computer.");
+  let response: Response;
+  try { response = await fetch(getLocalAgentUrl()+path,{method,headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(15_000)}); }
+  catch { throw new Error("Could not connect to the local Omi agent. Start it with omi-agent serve and confirm its local URL."); }
+  const data: unknown = await response.json().catch(()=>undefined);
+  if (!response.ok) { const message = typeof data === "object" && data !== null && "error" in data && typeof data.error === "string" ? data.error : `Local-agent request failed (${response.status}).`; throw new Error(message); }
+  return data as T;
+}
+
+export async function getLocalAgentModels(): Promise<LocalAgentModels> { return localAgentRequest("/api/v1/intelligence/models"); }
+export async function getLocalRepositories(): Promise<LocalRepository[]> { return (await localAgentRequest<{repositories:LocalRepository[]}>("/api/v1/repositories")).repositories; }
+export async function submitDiscussionAnalysis(input: DiscussionAnalysisRequest): Promise<IntelligenceJob> { return IntelligenceJobSchema.parse(await localAgentRequest("/api/v1/intelligence/jobs","POST",input)); }
+export async function getIntelligenceJob(id: string): Promise<IntelligenceJob> { return IntelligenceJobSchema.parse(await localAgentRequest("/api/v1/intelligence/jobs/"+encodeURIComponent(id))); }
+export async function cancelIntelligenceJob(id: string): Promise<void> { await localAgentRequest("/api/v1/intelligence/jobs/"+encodeURIComponent(id),"DELETE"); }
 
 export function getInstallationToken(): string {
   return sessionStorage.getItem(TOKEN_KEY) ?? "";

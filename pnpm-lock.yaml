@@ -307,12 +307,21 @@ importers:
 
   apps/local-agent:
     dependencies:
+      '@omi/ai-providers':
+        specifier: workspace:*
+        version: link:../../packages/ai-providers
       '@omi/context-engine':
         specifier: workspace:*
         version: link:../../packages/context-engine
       '@omi/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@omi/intelligence-engine':
+        specifier: workspace:*
+        version: link:../../packages/intelligence-engine
+      '@omi/model-runtime':
+        specifier: workspace:*
+        version: link:../../packages/model-runtime
       '@omi/repository-engine':
         specifier: workspace:*
         version: link:../../packages/repository-engine
@@ -348,6 +357,28 @@ importers:
       '@types/vscode':
         specifier: ^1.95.0
         version: 1.146.0
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+      vitest:
+        specifier: ^4.1.12
+        version: 4.1.12(@types/node@24.19.4)(vite@8.4.1(@types/node@24.19.4)(esbuild@0.28.2)(tsx@4.23.15))
+
+  packages/ai-providers:
+    dependencies:
+      '@omi/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      zod:
+        specifier: ^4.1.12
+        version: 4.6.7
+    devDependencies:
+      '@types/node':
+        specifier: ^24.10.0
+        version: 24.19.4
+      prettier:
+        specifier: ^3.6.2
+        version: 3.10.2
       typescript:
         specifier: ^5.9.3
         version: 5.9.3
@@ -404,6 +435,59 @@ importers:
         version: 5.9.3
       vitest:
         specifier: ^4.0.8
+        version: 4.1.12(@types/node@24.19.4)(vite@8.4.1(@types/node@24.19.4)(esbuild@0.28.2)(tsx@4.23.15))
+
+  packages/intelligence-engine:
+    dependencies:
+      '@omi/ai-providers':
+        specifier: workspace:*
+        version: link:../ai-providers
+      '@omi/context-engine':
+        specifier: workspace:*
+        version: link:../context-engine
+      '@omi/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@omi/model-runtime':
+        specifier: workspace:*
+        version: link:../model-runtime
+      '@omi/repository-engine':
+        specifier: workspace:*
+        version: link:../repository-engine
+      zod:
+        specifier: ^4.1.12
+        version: 4.6.7
+    devDependencies:
+      '@types/node':
+        specifier: ^24.10.0
+        version: 24.19.4
+      prettier:
+        specifier: ^3.6.2
+        version: 3.10.2
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+      vitest:
+        specifier: ^4.1.12
+        version: 4.1.12(@types/node@24.19.4)(vite@8.4.1(@types/node@24.19.4)(esbuild@0.28.2)(tsx@4.23.15))
+
+  packages/model-runtime:
+    dependencies:
+      '@omi/ai-providers':
+        specifier: workspace:*
+        version: link:../ai-providers
+    devDependencies:
+      '@types/node':
+        specifier: ^24.10.0
+        version: 24.19.4
+      prettier:
+        specifier: ^3.6.2
+        version: 3.10.2
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+      vitest:
+        specifier: ^4.1.12
         version: 4.1.12(@types/node@24.19.4)(vite@8.4.1(@types/node@24.19.4)(esbuild@0.28.2)(tsx@4.23.15))
 
   packages/repository-engine:

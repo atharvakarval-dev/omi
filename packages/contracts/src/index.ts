@@ -2,3 +2,4 @@ export * from "./events";
 export * from "./health";
 export * from "./connectors";
 export * from "./repository";
+export * from "./intelligence";

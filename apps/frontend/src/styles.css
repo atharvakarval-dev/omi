@@ -662,3 +662,38 @@ footer {
     flex-direction: column;
   }
 }
+
+.intelligencePage { gap: 14px; }
+.localAgentConnect, .analysisForm, .runtimeStatus, .jobPanel { padding: 20px; }
+.localAgentConnect h2, .runtimeStatus h2, .jobPanel h2 { margin: 7px 0; }
+.localAgentConnect p, .runtimeStatus p { color: #68717f; font-size: 12px; line-height: 1.6; }
+.localAgentConnect .formRow { flex-wrap: wrap; }
+.localAgentConnect .textInput { flex: 1 1 220px; }
+.analysisForm { display: flex; flex-direction: column; gap: 14px; }
+.analysisForm > label { font-size: 14px; font-weight: 700; }
+.discussionInput { min-height: 140px; padding: 13px; resize: vertical; line-height: 1.6; }
+.repoSelection { display: grid; grid-template-columns: repeat(auto-fit,minmax(220px,1fr)); gap: 9px; }
+.repoSelection > div { grid-column: 1 / -1; display: grid; gap: 4px; }
+.repoSelection > div span, .repoCheck small { color: #7b8491; font-size: 11px; }
+.repoCheck { display: flex; align-items: flex-start; gap: 9px; border: 1px solid var(--line); padding: 11px; border-radius: 12px; cursor: pointer; }
+.repoCheck input { margin-top: 3px; accent-color: var(--blue); }
+.repoCheck span { display: grid; gap: 4px; }
+.readyTag { background: #e8f6ef; color: #217153; }
+.runtimeStatus > small { color: #7b8491; font-size: 11px; }
+.modelPills { display: flex; gap: 7px; flex-wrap: wrap; margin-top: 12px; }
+.modelPills span { border-radius: 999px; background: #f1f3f7; padding: 6px 9px; font-size: 10px; color: #596272; }
+.engineeringNote { border-top: 1px solid var(--line); margin-top: 17px; padding-top: 16px; }
+.noteMeta { display: flex; justify-content: space-between; gap: 12px; color: #6b7482; font-size: 11px; text-transform: capitalize; }
+.engineeringNote h3 { font-size: 15px; line-height: 1.6; white-space: pre-line; }
+.changeList h4 { margin-bottom: 7px; }
+.changeItem, .evidenceItem { border: 1px solid var(--line); border-radius: 10px; padding: 11px; margin: 8px 0; }
+.changeItem strong, .evidenceItem strong { font-size: 12px; overflow-wrap: anywhere; }
+.changeItem p, .evidenceItem p { color: #626c79; font-size: 11px; line-height: 1.55; margin: 6px 0; }
+.changeItem small, .evidenceItem small { color: #818a96; font-size: 10px; }
+.evidenceList { margin-top: 14px; }
+.evidenceList summary { cursor: pointer; font-size: 12px; font-weight: 700; }
+.evidenceItem { display: grid; gap: 5px; }
+.evidenceItem pre { overflow: auto; max-height: 240px; background: #222936; color: #e5e9f1; border-radius: 8px; padding: 10px; font-size: 10px; line-height: 1.5; }
+.unresolved { margin-top: 14px; background: #fff6e6; color: #76551c; border-radius: 9px; padding: 11px; font-size: 11px; }
+.unresolved ul { margin: 7px 0 0; padding-left: 18px; line-height: 1.6; }
+@media (max-width: 760px) { .repoSelection { grid-template-columns: 1fr; } .noteMeta { flex-direction: column; } }

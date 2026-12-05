@@ -184,6 +184,14 @@ export class RepositoryDatabase {
     };
   }
 
+  listRepositories(): RegisteredRepository[] {
+    const rows = this.db.prepare("SELECT id,external_id,root_path,name FROM repositories ORDER BY name COLLATE NOCASE").all() as unknown as {id:string;external_id:string|null;root_path:string;name:string}[];
+    return rows.map((row) => {
+      const snapshot = this.getLatestSnapshot(row.id);
+      return { repositoryId: row.external_id ?? row.id, externalRepositoryId: row.external_id, rootPath: row.root_path, name: row.name, frameworks: snapshot?.frameworks ?? [] };
+    });
+  }
+
   getInternalRepositoryId(identifier: string): string | undefined {
     return (
       this.db
