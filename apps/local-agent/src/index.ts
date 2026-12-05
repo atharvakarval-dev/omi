@@ -3,7 +3,7 @@ import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { basename, relative, resolve, sep } from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { RepositoryEngine } from "@omi/repository-engine";
+import { RepositoryEngine, RepositoryIndexReportSchema } from "@omi/repository-engine";
 import { ContextEngine } from "@omi/context-engine";
 
 const execFileAsync = promisify(execFile);
@@ -78,6 +78,20 @@ export async function searchRepositories(repositoryIds: readonly string[], query
     });
     return result;
   } finally { engine.close(); }
+}
+
+export async function reportRepositorySnapshot(connection: OmiConnection, repositoryId: string, index: LocalRepositoryIndex): Promise<void> {
+  if (!index.snapshotId || !index.stats || !index.inventoryHash) throw new Error("Repository index metadata is incomplete.");
+  const report = RepositoryIndexReportSchema.parse({
+    schemaVersion: "1.0", repositoryId, snapshotId: index.snapshotId,
+    branch: index.branch ?? "unversioned", commitSha: index.commitSha ?? "0000000000000000000000000000000000000000",
+    workingTreeHash: index.inventoryHash, frameworks: index.frameworks ?? [], stats: index.stats, indexedAt: index.indexedAt,
+  });
+  const response = await fetch(new URL(`/api/v1/repositories/${encodeURIComponent(repositoryId)}/snapshots`, connection.apiUrl), {
+    method: "POST", headers: { Authorization: "Bearer " + connection.installationToken, "Content-Type": "application/json" },
+    body: JSON.stringify(report), signal: AbortSignal.timeout(10_000),
+  });
+  if (!response.ok) throw new Error("Repository snapshot reporting failed (" + response.status + ").");
 }
 
 export interface OmiConnection {

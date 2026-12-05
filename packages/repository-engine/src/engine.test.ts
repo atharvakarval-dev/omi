@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { RepositoryEngine } from "./engine";
+import { resolve } from "node:path";
 
 const roots: string[] = [];
 afterEach(async () => { for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }); });
@@ -17,6 +18,27 @@ async function fixture(): Promise<string> {
 }
 
 describe("RepositoryEngine", () => {
+  it("indexes the React and NestJS fixture repositories with route and DI evidence", async () => {
+    const engine = new RepositoryEngine({ databasePath: ":memory:" });
+    const reactRoot = resolve(__dirname, "../test/fixtures/react-app");
+    const nestRoot = resolve(__dirname, "../test/fixtures/nestjs-app");
+    const mongooseRoot = resolve(__dirname, "../test/fixtures/mongoose-app");
+    try {
+      const react = await engine.registerRepository(reactRoot);
+      const nest = await engine.registerRepository(nestRoot);
+      const mongoose = await engine.registerRepository(mongooseRoot);
+      const reactIndex = await engine.indexRepository(react.repositoryId);
+      const nestIndex = await engine.indexRepository(nest.repositoryId);
+      const mongooseIndex = await engine.indexRepository(mongoose.repositoryId);
+      expect(reactIndex.frameworks).toContain("react");
+      expect(nestIndex.frameworks).toContain("nestjs");
+      expect(mongooseIndex.frameworks).toContain("mongoose");
+      expect(nestIndex.stats.endpointCount).toBe(1);
+      const db = engine.getDatabase().getDb();
+      expect((db.prepare("SELECT COUNT(*) AS n FROM dependencies WHERE specifier='./users.service' AND confidence='verified'").get() as { n: number }).n).toBe(1);
+      expect((db.prepare("SELECT COUNT(*) AS n FROM relationships WHERE relation='injects' AND target_name='UsersService'").get() as { n: number }).n).toBe(1);
+    } finally { engine.close(); }
+  });
   it("extracts symbols, routes and verified local imports while excluding secrets", async () => {
     const root = await fixture();
     await writeFile(join(root, ".env"), "TOKEN=not-indexed");

@@ -15,6 +15,7 @@ export interface SourceFileInput {
 export interface RepositoryManifest {
   readonly path: string;
   readonly dependencies: readonly string[];
+  readonly contentHash?: string;
 }
 export interface RepositoryScan {
   readonly rootPath: string;

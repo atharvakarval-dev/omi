@@ -143,7 +143,7 @@ async function readGitState(root: string): Promise<[string | null, string | null
 
 function hashWorkingTree(files: readonly SourceFileInput[], manifests: readonly RepositoryManifest[], frameworks: readonly Framework[], branch: string | null, commitSha: string | null): string {
   const entries = files.map((file) => file.relativePath + "\0" + file.contentHash);
-  entries.push(...manifests.map((item) => item.path + "\0" + item.dependencies.join(",")));
+  entries.push(...manifests.map((item) => item.path + "\0" + (item.contentHash ?? item.dependencies.join(","))));
   entries.push("frameworks\0" + frameworks.join(","), "branch\0" + (branch ?? ""), "commit\0" + (commitSha ?? ZERO_COMMIT));
   entries.sort();
   return createHash("sha256").update(entries.join("\n")).digest("hex");

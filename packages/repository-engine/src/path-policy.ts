@@ -94,15 +94,18 @@ export async function scanRepository(options: ScanOptions): Promise<RepositorySc
       }
       if (!entry.isFile()) continue;
       const relativePath = relative(rootPath, absolute).split(sep).join("/");
-      if (entry.name === "package.json" && !isExcluded(relativePath)) {
+      if (isIgnored(absolute, scopes) || isExcluded(relativePath)) { excludedFileCount += 1; continue; }
+      if ((entry.name === "package.json" || /^tsconfig(?:\.[^/]+)?\.json$/.test(entry.name)) && !isExcluded(relativePath)) {
         try {
-          const manifest = JSON.parse(await readFile(absolute, "utf8")) as {
+          const manifestBytes = await readFile(absolute);
+          const manifest = JSON.parse(manifestBytes.toString("utf8")) as {
             dependencies?: Record<string, unknown>;
             devDependencies?: Record<string, unknown>;
             peerDependencies?: Record<string, unknown>;
           };
           manifests.push({
             path: relativePath,
+            contentHash: createHash("sha256").update(manifestBytes).digest("hex"),
             dependencies: [...new Set([
               ...Object.keys(manifest.dependencies ?? {}),
               ...Object.keys(manifest.devDependencies ?? {}),
@@ -111,7 +114,6 @@ export async function scanRepository(options: ScanOptions): Promise<RepositorySc
           });
         } catch { /* Malformed package metadata is not a reason to stop indexing source. */ }
       }
-      if (isIgnored(absolute, scopes) || isExcluded(relativePath)) { excludedFileCount += 1; continue; }
       const language = SOURCE_EXTENSIONS.get(extname(entry.name).toLowerCase());
       if (!language) continue;
       const info = await stat(absolute);

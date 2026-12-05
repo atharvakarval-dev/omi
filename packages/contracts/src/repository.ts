@@ -27,6 +27,19 @@ export const RepositoryIndexStatusSchema = z.object({
 });
 export type RepositoryIndexStatus = z.infer<typeof RepositoryIndexStatusSchema>;
 
+export const RepositoryIndexReportSchema = z.object({
+  schemaVersion: z.literal(RepositoryIndexSchemaVersion),
+  repositoryId: z.string().uuid(),
+  snapshotId: z.string().uuid(),
+  branch: z.string().max(255),
+  commitSha: z.string().max(128),
+  workingTreeHash: z.string().regex(/^[a-f0-9]{64}$/),
+  frameworks: z.array(z.enum(["typescript", "react", "nestjs", "express", "mongoose"])),
+  stats: RepositoryIndexStatisticsSchema,
+  indexedAt: z.string().datetime({ offset: true }),
+});
+export type RepositoryIndexReport = z.infer<typeof RepositoryIndexReportSchema>;
+
 export const RepositoryRetrievalRequestSchema = z.object({
   schemaVersion: z.literal(RepositoryIndexSchemaVersion),
   query: z.string().trim().min(1).max(1000),
