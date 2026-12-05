@@ -1,9 +1,25 @@
 import { z } from "zod";
 
 export const INTELLIGENCE_SCHEMA_VERSION = "1.0" as const;
-export const IntelligenceConfidenceSchema = z.enum(["verified", "inferred", "unverified"]);
-export const IntelligenceNoteStatusSchema = z.enum(["verified", "partially_verified", "insufficient_context", "model_unavailable"]);
-export const IntelligenceJobStateSchema = z.enum(["queued", "running", "deferred", "completed", "failed", "cancelled"]);
+export const IntelligenceConfidenceSchema = z.enum([
+  "verified",
+  "inferred",
+  "unverified",
+]);
+export const IntelligenceNoteStatusSchema = z.enum([
+  "verified",
+  "partially_verified",
+  "insufficient_context",
+  "model_unavailable",
+]);
+export const IntelligenceJobStateSchema = z.enum([
+  "queued",
+  "running",
+  "deferred",
+  "completed",
+  "failed",
+  "cancelled",
+]);
 export type IntelligenceJobState = z.infer<typeof IntelligenceJobStateSchema>;
 
 export const DiscussionAnalysisRequestSchema = z.object({
@@ -13,7 +29,9 @@ export const DiscussionAnalysisRequestSchema = z.object({
   snapshotIds: z.record(z.string().uuid(), z.string().uuid()).optional(),
   maxContextTokens: z.number().int().min(512).max(8000).default(4000),
 });
-export type DiscussionAnalysisRequest = z.infer<typeof DiscussionAnalysisRequestSchema>;
+export type DiscussionAnalysisRequest = z.infer<
+  typeof DiscussionAnalysisRequestSchema
+>;
 
 export const EngineeringRequirementSchema = z.object({
   id: z.string().min(1).max(80),
@@ -21,7 +39,9 @@ export const EngineeringRequirementSchema = z.object({
   description: z.string().trim().min(1).max(2000),
   searchTerms: z.array(z.string().trim().min(1).max(100)).max(12),
 });
-export type EngineeringRequirement = z.infer<typeof EngineeringRequirementSchema>;
+export type EngineeringRequirement = z.infer<
+  typeof EngineeringRequirementSchema
+>;
 
 export const EvidenceReferenceSchema = z.object({
   id: z.string().min(1).max(100),
@@ -72,7 +92,9 @@ export const ModelExecutionMetadataSchema = z.object({
   outputTokens: z.number().int().nonnegative().optional(),
   local: z.boolean(),
 });
-export type ModelExecutionMetadata = z.infer<typeof ModelExecutionMetadataSchema>;
+export type ModelExecutionMetadata = z.infer<
+  typeof ModelExecutionMetadataSchema
+>;
 
 export const EngineeringNoteSchema = z.object({
   schemaVersion: z.literal(INTELLIGENCE_SCHEMA_VERSION),

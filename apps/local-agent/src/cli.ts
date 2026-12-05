@@ -16,44 +16,111 @@ async function main(): Promise<void> {
   const [command, ...args] = process.argv.slice(2);
   if (command === "serve") {
     const running = await startLocalAgentServer();
-    console.info(JSON.stringify({ localAgent: `http://127.0.0.1:${running.port}`, token: running.token, note: "Keep this token private. Source code and engineering notes remain local." }, null, 2));
-    const close = () => { void running.close().finally(() => process.exit(0)); };
-    process.once("SIGINT", close); process.once("SIGTERM", close);
+    console.info(
+      JSON.stringify(
+        {
+          localAgent: `http://127.0.0.1:${running.port}`,
+          token: running.token,
+          note: "Keep this token private. Source code and engineering notes remain local.",
+        },
+        null,
+        2,
+      ),
+    );
+    const close = () => {
+      void running.close().finally(() => process.exit(0));
+    };
+    process.once("SIGINT", close);
+    process.once("SIGTERM", close);
     return;
   }
   if (command === "models") {
     const runtime = createIntelligenceRuntime();
-    try { console.info(JSON.stringify(await runtime.intelligence.health(), null, 2)); }
-    finally { await runtime.close(); }
+    try {
+      console.info(
+        JSON.stringify(await runtime.intelligence.health(), null, 2),
+      );
+    } finally {
+      await runtime.close();
+    }
     return;
   }
   if (command === "status") {
     const [jobId] = args;
-    if (!jobId) { console.info("Usage: omi-agent status <job-id>"); process.exitCode = 2; return; }
+    if (!jobId) {
+      console.info("Usage: omi-agent status <job-id>");
+      process.exitCode = 2;
+      return;
+    }
     const runtime = createIntelligenceRuntime();
-    try { const job = runtime.store.get(jobId); if (!job) { console.error("Analysis job not found."); process.exitCode = 1; } else console.info(JSON.stringify(job,null,2)); }
-    finally { await runtime.close(); }
+    try {
+      const job = runtime.store.get(jobId);
+      if (!job) {
+        console.error("Analysis job not found.");
+        process.exitCode = 1;
+      } else console.info(JSON.stringify(job, null, 2));
+    } finally {
+      await runtime.close();
+    }
     return;
   }
   if (command === "cancel") {
-    const [jobId] = args; const token = process.env.OMI_AGENT_TOKEN; const apiUrl = process.env.OMI_AGENT_URL ?? "http://127.0.0.1:4711";
-    if (!jobId || !token) { console.info("Usage: set OMI_AGENT_TOKEN, then omi-agent cancel <job-id>"); process.exitCode = 2; return; }
-    const response = await fetch(new URL(`/api/v1/intelligence/jobs/${encodeURIComponent(jobId)}`,apiUrl),{method:"DELETE",headers:{Authorization:"Bearer "+token},signal:AbortSignal.timeout(10_000)});
-    if (!response.ok) { console.error(`Cancellation request failed (${response.status}).`); process.exitCode = 1; } else console.info("Cancellation requested.");
+    const [jobId] = args;
+    const token = process.env.OMI_AGENT_TOKEN;
+    const apiUrl = process.env.OMI_AGENT_URL ?? "http://127.0.0.1:4711";
+    if (!jobId || !token) {
+      console.info(
+        "Usage: set OMI_AGENT_TOKEN, then omi-agent cancel <job-id>",
+      );
+      process.exitCode = 2;
+      return;
+    }
+    const response = await fetch(
+      new URL(`/api/v1/intelligence/jobs/${encodeURIComponent(jobId)}`, apiUrl),
+      {
+        method: "DELETE",
+        headers: { Authorization: "Bearer " + token },
+        signal: AbortSignal.timeout(10_000),
+      },
+    );
+    if (!response.ok) {
+      console.error(`Cancellation request failed (${response.status}).`);
+      process.exitCode = 1;
+    } else console.info("Cancellation requested.");
     return;
   }
   if (command === "analyze") {
-    const [repoList, ...discussionParts] = args; const discussion = discussionParts.join(" ").trim();
-    const repositoryIds = (repoList ?? "").split(",").map((id) => id.trim()).filter(Boolean);
-    if (!repositoryIds.length || !discussion) { console.info('Usage: omi-agent analyze <repository-id[,repository-id]> "<technical discussion>"'); process.exitCode = 2; return; }
+    const [repoList, ...discussionParts] = args;
+    const discussion = discussionParts.join(" ").trim();
+    const repositoryIds = (repoList ?? "")
+      .split(",")
+      .map((id) => id.trim())
+      .filter(Boolean);
+    if (!repositoryIds.length || !discussion) {
+      console.info(
+        'Usage: omi-agent analyze <repository-id[,repository-id]> "<technical discussion>"',
+      );
+      process.exitCode = 2;
+      return;
+    }
     const runtime = createIntelligenceRuntime();
     try {
-      const job = runtime.jobs.submit({ schemaVersion: "1.0", discussion, repositoryIds, maxContextTokens: 4000 });
+      const job = runtime.jobs.submit({
+        schemaVersion: "1.0",
+        discussion,
+        repositoryIds,
+        maxContextTokens: 4000,
+      });
       let current = job;
-      while (["queued","running","deferred"].includes(current.state)) { await new Promise((resolve) => setTimeout(resolve,300)); current = runtime.jobs.get(job.id) ?? current; }
-      console.info(JSON.stringify(current,null,2));
+      while (["queued", "running", "deferred"].includes(current.state)) {
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        current = runtime.jobs.get(job.id) ?? current;
+      }
+      console.info(JSON.stringify(current, null, 2));
       if (current.state === "failed") process.exitCode = 1;
-    } finally { await runtime.close(); }
+    } finally {
+      await runtime.close();
+    }
     return;
   }
   if (command === "search") {

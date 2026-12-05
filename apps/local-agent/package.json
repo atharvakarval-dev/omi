@@ -22,8 +22,8 @@
   "dependencies": {
     "@omi/contracts": "workspace:*",
     "@omi/repository-engine": "workspace:*",
-    "@omi/context-engine": "workspace:*"
-    ,"@omi/ai-providers": "workspace:*",
+    "@omi/context-engine": "workspace:*",
+    "@omi/ai-providers": "workspace:*",
     "@omi/intelligence-engine": "workspace:*",
     "@omi/model-runtime": "workspace:*"
   },

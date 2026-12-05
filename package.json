@@ -4,8 +4,8 @@
   "private": true,
   "packageManager": "pnpm@12.26.0",
   "engines": {
-    "node": "\u003e=24 \u003c27",
-    "pnpm": "\u003e=10"
+    "node": ">=24 <27",
+    "pnpm": ">=10"
   },
   "scripts": {
     "dev": "turbo dev --parallel",
@@ -20,7 +20,7 @@
   },
   "devDependencies": {
     "prettier": "^3.6.2",
-    "turbo": "^2.5.6",
+    "turbo": "2.5.6",
     "typescript": "^5.9.3"
   }
 }

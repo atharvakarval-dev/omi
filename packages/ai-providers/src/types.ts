@@ -22,6 +22,7 @@ export interface GenerationRequest<T> {
   readonly schema: z.ZodType<T>;
   readonly maxOutputTokens: number;
   readonly contextTokens: number;
+  readonly cpuThreads?: number;
   readonly temperature?: number;
   readonly signal?: AbortSignal;
 }
@@ -44,21 +45,35 @@ export interface InferenceProvider {
 }
 
 export function isLoopbackHost(hostname: string): boolean {
-  return ["localhost", "127.0.0.1", "::1", "[::1]"].includes(hostname.toLowerCase());
+  return ["localhost", "127.0.0.1", "::1", "[::1]"].includes(
+    hostname.toLowerCase(),
+  );
 }
 
-export function assertLocalEndpoint(endpoint: string, allowRemote = false): URL {
+export function assertLocalEndpoint(
+  endpoint: string,
+  allowRemote = false,
+): URL {
   const url = new URL(endpoint);
   const localHost = isLoopbackHost(url.hostname);
-  if (!allowRemote && (!localHost || (url.protocol !== "http:" && url.protocol !== "https:"))) {
-    throw new Error("Remote inference is disabled. Configure a loopback model endpoint or explicitly authorize a remote provider.");
+  if (
+    !allowRemote &&
+    (!localHost || (url.protocol !== "http:" && url.protocol !== "https:"))
+  ) {
+    throw new Error(
+      "Remote inference is disabled. Configure a loopback model endpoint or explicitly authorize a remote provider.",
+    );
   }
-  if (allowRemote && url.protocol !== "https:" && !localHost) throw new Error("Remote inference endpoints must use HTTPS.");
+  if (allowRemote && url.protocol !== "https:" && !localHost)
+    throw new Error("Remote inference endpoints must use HTTPS.");
   url.pathname = url.pathname.replace(/\/$/, "");
   return url;
 }
 
-export function withTimeout(signal: AbortSignal | undefined, timeoutMs: number): AbortSignal {
+export function withTimeout(
+  signal: AbortSignal | undefined,
+  timeoutMs: number,
+): AbortSignal {
   const timer = AbortSignal.timeout(timeoutMs);
   return signal ? AbortSignal.any([signal, timer]) : timer;
 }
