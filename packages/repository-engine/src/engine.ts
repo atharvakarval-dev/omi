@@ -150,7 +150,7 @@ function hashWorkingTree(files: readonly SourceFileInput[], manifests: readonly 
 }
 
 function makeResult(repositoryId: string, rootPath: string, snapshotId: string, branch: string | null, commitSha: string | null, workingTreeHash: string, frameworks: readonly Framework[], stats: RepositoryIndexStats, indexedAt: string): RepositoryIndexResult {
-  return { schemaVersion: "1.0", repositoryId, snapshotId, rootPath, branch, commitSha, workingTreeHash, frameworks, stats, indexedAt, complete: true };
+  return { schemaVersion: "1.0", repositoryId, snapshotId, rootPath, branch, commitSha, workingTreeHash, frameworks: [...frameworks], stats, indexedAt, complete: true };
 }
 
 async function writeLegacyInventory(root: string, repositoryId: string, snapshotId: string, workingTreeHash: string, files: readonly SourceFileInput[]): Promise<void> {

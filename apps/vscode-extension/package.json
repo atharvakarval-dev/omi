@@ -25,6 +25,10 @@
         "title": "Omi: Index and Connect Repository"
       },
       {
+        "command": "omi.searchRepository",
+        "title": "Omi: Search Repository Context"
+      },
+      {
         "command": "omi.startMeeting",
         "title": "Omi: Start Meeting Context"
       },

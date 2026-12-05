@@ -2,8 +2,8 @@ import * as vscode from "vscode";
 import { randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { isAbsolute, relative, sep } from "node:path";
-import { indexRepository, registerRepository } from "@omi/local-agent";
+import { isAbsolute, relative, resolve, sep } from "node:path";
+import { indexRepository, linkRepository, registerRepository, searchRepositories } from "@omi/local-agent";
 import { createIdeContextEvent } from "./event";
 
 const execFileAsync = promisify(execFile);
@@ -110,6 +110,7 @@ export async function activate(
           index,
           remoteUrl,
         );
+        await linkRepository(folder.uri.fsPath, repository.id);
         await context.globalState.update(REPOSITORY_ID, repository.id);
         await context.globalState.update(WORKSPACE_ID, repository.workspaceId);
         vscode.window.showInformationMessage(
@@ -125,6 +126,26 @@ export async function activate(
             ? error.message
             : "Could not connect repository.",
         );
+      }
+    }),
+  );
+
+  context.subscriptions.push(
+    vscode.commands.registerCommand("omi.searchRepository", async () => {
+      try {
+        const query = await vscode.window.showInputBox({ title: "Search local repository context", prompt: "File, symbol, endpoint, or code terms" });
+        if (!query?.trim()) return;
+        const repositoryId = context.globalState.get<string>(REPOSITORY_ID);
+        if (!repositoryId) throw new Error("Index and connect a repository first.");
+        const result = await searchRepositories([repositoryId], query.trim());
+        if (!result.matches.length) { vscode.window.showInformationMessage("No local repository evidence matched."); return; }
+        const selected = await vscode.window.showQuickPick(result.matches.map((item) => ({ label: `${item.relativePath}${item.startLine ? `:${item.startLine}` : ""}`, description: `${item.kind} · ${item.symbolName ?? item.relation ?? "file"} · ${item.confidence}`, detail: item.evidence, item })), { title: "Repository evidence (local index)" });
+        if (!selected) return;
+        const document = await vscode.workspace.openTextDocument(vscode.Uri.file(resolve(currentRepository().uri.fsPath, selected.item.relativePath)));
+        const editor = await vscode.window.showTextDocument(document);
+        if (selected.item.startLine) { const position = new vscode.Position(selected.item.startLine - 1, 0); editor.selection = new vscode.Selection(position, position); editor.revealRange(new vscode.Range(position, position), vscode.TextEditorRevealType.InCenter); }
+      } catch (error) {
+        vscode.window.showErrorMessage(error instanceof Error ? error.message : "Repository search failed.");
       }
     }),
   );

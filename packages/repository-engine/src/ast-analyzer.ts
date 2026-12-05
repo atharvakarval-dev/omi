@@ -1,6 +1,6 @@
 import * as ts from "typescript";
-import { Node, Project, SyntaxKind, type SourceFile } from "ts-morph";
-import { dirname, extname, relative, resolve, sep } from "node:path";
+import { Node, Project, SyntaxKind, type Expression, type SourceFile } from "ts-morph";
+import { dirname, relative, resolve, sep } from "node:path";
 import { realpathSync } from "node:fs";
 import type { Framework } from "./contracts";
 import type { AnalyzedSourceFile, ExtractedDependency, SourceFileInput } from "./types";
@@ -90,7 +90,7 @@ function extractApiCalls(source: SourceFile, input: SourceFileInput): AnalyzedSo
     const expression = call.getExpression();
     let method = "";
     let clientName = "";
-    let pathArgument: import("ts-morph").Expression | undefined;
+    let pathArgument: Expression | undefined;
     let confidence: "verified" | "inferred" = "inferred";
     if (Node.isIdentifier(expression) && expression.getText() === "fetch") {
       const first = call.getArguments()[0];
@@ -99,19 +99,23 @@ function extractApiCalls(source: SourceFile, input: SourceFileInput): AnalyzedSo
       method = "GET";
       if (options && Node.isObjectLiteralExpression(options)) {
         const verb = options.getProperty("method");
-        if (verb && Node.isPropertyAssignment(verb) && Node.isStringLiteral(verb.getInitializer())) method = verb.getInitializer()!.getLiteralValue().toUpperCase();
+        if (verb && Node.isPropertyAssignment(verb)) { const initializer = verb.getInitializer(); if (initializer && Node.isStringLiteral(initializer)) method = initializer.getLiteralValue().toUpperCase(); }
       }
-      pathArgument = first;
+      pathArgument = first.asKind(SyntaxKind.StringLiteral) ?? first.asKind(SyntaxKind.NoSubstitutionTemplateLiteral);
       clientName = "fetch";
       confidence = "verified";
-    } else if (Node.isPropertyAccessExpression(expression) && verbs.has(expression.getName().toLowerCase())) {
-      method = expression.getName().toUpperCase();
-      pathArgument = call.getArguments()[0];
-      clientName = expression.getExpression().getText();
+    } else if (expression.asKind(SyntaxKind.PropertyAccessExpression) && verbs.has(expression.asKind(SyntaxKind.PropertyAccessExpression)!.getName().toLowerCase())) {
+      const access = expression.asKind(SyntaxKind.PropertyAccessExpression)!;
+      const owner = access.getExpression().getText();
+      if (/^(app|router|server|api|expressRouter)$/.test(owner)) continue;
+      method = access.getName().toUpperCase();
+      const argument = call.getArguments()[0];
+      pathArgument = argument?.asKind(SyntaxKind.StringLiteral) ?? argument?.asKind(SyntaxKind.NoSubstitutionTemplateLiteral);
+      clientName = access.getExpression().getText();
       confidence = clientName === "axios" || clientName === "http" ? "verified" : "inferred";
     }
-    if (!pathArgument || (!Node.isStringLiteral(pathArgument) && !Node.isNoSubstitutionTemplateLiteral(pathArgument))) continue;
-    const path = pathArgument.getLiteralValue();
+    if (!pathArgument) continue;
+    const path = pathArgument.asKind(SyntaxKind.StringLiteral)?.getLiteralValue() ?? pathArgument.getText().slice(1, -1);
     if (!path.startsWith("/") && !/^https?:\/\//i.test(path)) continue;
     result.push({
       method, path, relativePath: input.relativePath, startLine: call.getStartLineNumber(),
@@ -136,10 +140,12 @@ function extractCallsAndModels(source: SourceFile, input: SourceFileInput, symbo
   }
   for (const call of source.getDescendantsOfKind(SyntaxKind.CallExpression)) {
     const expression = call.getExpression();
-    if (Node.isPropertyAccessExpression(expression) && Node.isPropertyAccessExpression(expression.getExpression())) {
-      const receiver = expression.getExpression().getExpression().getText();
-      if (receiver === "this" && injected.has(expression.getExpression().getName())) {
-        const targetName = injected.get(expression.getExpression().getName())!;
+    const access = expression.asKind(SyntaxKind.PropertyAccessExpression);
+    const receiverAccess = access?.getExpression().asKind(SyntaxKind.PropertyAccessExpression);
+    if (access && receiverAccess) {
+      const receiver = receiverAccess.getExpression().getText();
+      if (receiver === "this" && injected.has(receiverAccess.getName())) {
+        const targetName = injected.get(receiverAccess.getName())!;
         result.push({
           sourceKey: "file:" + input.relativePath, targetKey: symbolByName.get(targetName)?.stableKey ?? null,
           targetName, relation: "calls", confidence: symbolByName.has(targetName) ? "verified" : "inferred",
@@ -148,7 +154,7 @@ function extractCallsAndModels(source: SourceFile, input: SourceFileInput, symbo
         });
       }
     }
-    if (Node.isPropertyAccessExpression(expression) && expression.getName() === "model" && expression.getExpression().getText() === "mongoose") {
+    if (access && access.getName() === "model" && access.getExpression().getText() === "mongoose") {
       const model = call.getArguments()[0];
       if (model && Node.isStringLiteral(model)) {
         result.push({

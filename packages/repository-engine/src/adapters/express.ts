@@ -1,4 +1,4 @@
-import { Node } from "ts-morph";
+import { Node, SyntaxKind } from "ts-morph";
 import type { FrameworkAdapter, LanguageAdapter } from "./types";
 
 const HTTP_METHODS = new Set(["get", "post", "put", "patch", "delete", "options", "head", "all"]);
@@ -11,9 +11,10 @@ export const expressAdapter: LanguageAdapter = {
   frameworkAdapter: expressFramework,
   analyze({ sourceFile, input }) {
     const endpoints = [];
-    for (const call of sourceFile.getDescendantsOfKind(209)) {
-      if (!Node.isCallExpression(call) || !Node.isPropertyAccessExpression(call.getExpression())) continue;
-      const expression = call.getExpression();
+    for (const call of sourceFile.getDescendantsOfKind(SyntaxKind.CallExpression)) {
+      if (!Node.isCallExpression(call)) continue;
+      const expression = call.getExpression().asKind(SyntaxKind.PropertyAccessExpression);
+      if (!expression) continue;
       const method = expression.getName().toLowerCase();
       if (!HTTP_METHODS.has(method)) continue;
       const owner = expression.getExpression().getText();

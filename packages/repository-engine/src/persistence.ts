@@ -2,7 +2,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { dirname, resolve } from "node:path";
 import { mkdirSync } from "node:fs";
-import type { AnalyzedSourceFile, Framework, RepositorySnapshotMeta, RegisteredRepository } from "./types";
+import type { AnalyzedSourceFile, RepositorySnapshotMeta, RegisteredRepository } from "./types";
+import type { Framework } from "./contracts";
 
 export interface PreviousFileVersion {
   readonly fileId: string; readonly fileVersionId: string; readonly relativePath: string;
@@ -106,12 +107,13 @@ export class RepositoryDatabase {
   getLatestSnapshotId(repositoryId: string): string | undefined {
     return (this.db.prepare("SELECT id FROM snapshots WHERE repository_id=? ORDER BY indexed_at DESC LIMIT 1").get(repositoryId) as { id: string } | undefined)?.id;
   }
+  getDb(): DatabaseSync { return this.db; }
 
   getLatestFiles(repositoryId: string): PreviousFileVersion[] {
     const snapshotId = this.getLatestSnapshotId(repositoryId);
     if (!snapshotId) return [];
     return this.db.prepare("SELECT f.id AS fileId,fv.id AS fileVersionId,sf.relative_path AS relativePath,fv.content_hash AS contentHash,fv.content,fv.language,fv.line_count AS lineCount FROM snapshot_files sf JOIN file_versions fv ON fv.id=sf.file_version_id JOIN files f ON f.id=fv.file_id WHERE sf.snapshot_id=?")
-      .all(snapshotId) as PreviousFileVersion[];
+      .all(snapshotId) as unknown as PreviousFileVersion[];
   }
 
   writeSnapshot(input: SnapshotWriteInput): void {
@@ -143,6 +145,9 @@ export class RepositoryDatabase {
         }
         this.db.prepare("INSERT INTO snapshot_files(snapshot_id,file_version_id,relative_path) VALUES(?,?,?)").run(input.snapshot.snapshotId,versionId,file.relativePath);
       }
+      const counts = this.db.prepare("SELECT (SELECT COUNT(*) FROM symbol_versions sv JOIN snapshot_files sf ON sf.file_version_id=sv.file_version_id WHERE sf.snapshot_id=?) AS symbolCount,(SELECT COUNT(*) FROM dependencies d JOIN snapshot_files sf ON sf.file_version_id=d.file_version_id WHERE sf.snapshot_id=?) AS dependencyCount,(SELECT COUNT(*) FROM endpoints e JOIN snapshot_files sf ON sf.file_version_id=e.file_version_id WHERE sf.snapshot_id=?) AS endpointCount,(SELECT COUNT(*) FROM api_calls a JOIN snapshot_files sf ON sf.file_version_id=a.file_version_id WHERE sf.snapshot_id=?) AS apiCallCount").get(input.snapshot.snapshotId,input.snapshot.snapshotId,input.snapshot.snapshotId,input.snapshot.snapshotId) as {symbolCount:number;dependencyCount:number;endpointCount:number;apiCallCount:number};
+      const stats = {...input.stats,...counts};
+      this.db.prepare("UPDATE snapshots SET stats_json=? WHERE id=?").run(JSON.stringify(stats),input.snapshot.snapshotId);
     });
   }
 

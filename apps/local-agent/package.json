@@ -20,7 +20,9 @@
     "start": "node dist/cli.js"
   },
   "dependencies": {
-    "@omi/contracts": "workspace:*"
+    "@omi/contracts": "workspace:*",
+    "@omi/repository-engine": "workspace:*",
+    "@omi/context-engine": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^24.10.0",

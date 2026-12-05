@@ -7,6 +7,7 @@ import {
   NotFoundException,
 } from "@nestjs/common";
 import type { EngineeringEvent } from "@omi/contracts";
+import type { RepositoryIndexReport } from "@omi/contracts";
 import type { Pool, PoolClient } from "pg";
 import { POSTGRES_POOL } from "../../database/database.module";
 import type { InstallationPrincipal } from "../auth/installation-auth.guard";
@@ -125,6 +126,34 @@ export class EventsService {
         [principal.tenantId, principal.workspaceId],
       );
       return { repositories: result.rows };
+    });
+  }
+
+  async reportRepositorySnapshot(principal: InstallationPrincipal, repositoryId: string, report: RepositoryIndexReport) {
+    if (report.repositoryId !== repositoryId) throw new ForbiddenException("Snapshot repository does not match the URL.");
+    return withTenant(this.pool, principal.tenantId, async (client) => {
+      const result = await client.query(
+        `INSERT INTO repository_snapshots(tenant_id,workspace_id,repository_id,branch,commit_sha,indexed_file_count,working_tree_hash,frameworks,indexed_symbol_count,indexed_dependency_count,indexed_endpoint_count,indexed_api_call_count,created_at)
+         SELECT $1,$2,r.id,$3,$4,$5,$6,$7::jsonb,$8,$9,$10,$11,$12
+           FROM repositories r WHERE r.id=$13 AND r.tenant_id=$1 AND r.workspace_id=$2
+         ON CONFLICT (tenant_id,repository_id,working_tree_hash) WHERE working_tree_hash IS NOT NULL
+         DO UPDATE SET branch=EXCLUDED.branch,commit_sha=EXCLUDED.commit_sha,indexed_file_count=EXCLUDED.indexed_file_count,frameworks=EXCLUDED.frameworks,indexed_symbol_count=EXCLUDED.indexed_symbol_count,indexed_dependency_count=EXCLUDED.indexed_dependency_count,indexed_endpoint_count=EXCLUDED.indexed_endpoint_count,indexed_api_call_count=EXCLUDED.indexed_api_call_count,created_at=EXCLUDED.created_at
+         RETURNING id,repository_id AS "repositoryId",branch,commit_sha AS "commitSha",working_tree_hash AS "workingTreeHash",frameworks,indexed_file_count AS "fileCount",indexed_symbol_count AS "symbolCount",indexed_dependency_count AS "dependencyCount",indexed_endpoint_count AS "endpointCount",indexed_api_call_count AS "apiCallCount",created_at AS "indexedAt"`,
+        [principal.tenantId,principal.workspaceId,report.branch,report.commitSha,report.stats.fileCount,report.workingTreeHash,JSON.stringify(report.frameworks),report.stats.symbolCount,report.stats.dependencyCount,report.stats.endpointCount,report.stats.apiCallCount,report.indexedAt,repositoryId],
+      );
+      if (!result.rowCount) throw new NotFoundException("Repository was not found in this workspace.");
+      return result.rows[0];
+    });
+  }
+
+  async getLatestRepositorySnapshot(principal: InstallationPrincipal, repositoryId: string) {
+    return withTenant(this.pool, principal.tenantId, async (client) => {
+      const result = await client.query(
+        `SELECT id,repository_id AS "repositoryId",branch,commit_sha AS "commitSha",working_tree_hash AS "workingTreeHash",frameworks,indexed_file_count AS "fileCount",indexed_symbol_count AS "symbolCount",indexed_dependency_count AS "dependencyCount",indexed_endpoint_count AS "endpointCount",indexed_api_call_count AS "apiCallCount",created_at AS "indexedAt" FROM repository_snapshots WHERE tenant_id=$1 AND workspace_id=$2 AND repository_id=$3 ORDER BY created_at DESC LIMIT 1`,
+        [principal.tenantId,principal.workspaceId,repositoryId],
+      );
+      if (!result.rowCount) throw new NotFoundException("Repository snapshot not found.");
+      return result.rows[0];
     });
   }
 
