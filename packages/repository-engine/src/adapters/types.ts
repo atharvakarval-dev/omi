@@ -1,11 +1,21 @@
 import type { Framework } from "../contracts";
-import type { ExtractedApiCall, ExtractedDependency, ExtractedEndpoint, ExtractedRelation, ExtractedSymbol, SourceFileInput } from "../types";
+import type {
+  ExtractedApiCall,
+  ExtractedDependency,
+  ExtractedEndpoint,
+  ExtractedRelation,
+  ExtractedSymbol,
+  SourceFileInput,
+} from "../types";
 import type { SourceFile } from "ts-morph";
 
 export interface FrameworkAdapter {
   readonly id: Framework;
   readonly version: "1.0";
-  detect(dependencies: ReadonlySet<string>, imports: readonly string[]): boolean;
+  detect(
+    dependencies: ReadonlySet<string>,
+    imports: readonly string[],
+  ): boolean;
 }
 export interface AdapterAnalysis {
   readonly symbols: readonly ExtractedSymbol[];

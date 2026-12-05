@@ -1,6 +1,7 @@
 import type { Framework, RepositoryLanguage } from "./contracts";
 
-export type SymbolKind = "function" | "class" | "method" | "interface" | "type" | "enum" | "variable";
+export type SymbolKind =
+  "function" | "class" | "method" | "interface" | "type" | "enum" | "variable";
 export type EvidenceConfidence = "verified" | "inferred";
 
 export interface SourceFileInput {
@@ -70,7 +71,8 @@ export interface ExtractedRelation {
   readonly sourceKey: string;
   readonly targetKey: string | null;
   readonly targetName: string;
-  readonly relation: "injects" | "calls" | "uses-model" | "renders" | "api-call";
+  readonly relation:
+    "injects" | "calls" | "uses-model" | "renders" | "api-call";
   readonly confidence: EvidenceConfidence;
   readonly relativePath: string;
   readonly startLine: number;

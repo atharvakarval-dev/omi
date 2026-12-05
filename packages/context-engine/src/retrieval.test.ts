@@ -12,14 +12,50 @@ it("retrieves local evidence and matches frontend calls to backend endpoints acr
   try {
     await mkdir(join(root, "src"));
     await mkdir(join(serverRoot, "src"));
-    await writeFile(join(root, "package.json"), JSON.stringify({ dependencies: { react: "*" } }));
-    await writeFile(join(serverRoot, "package.json"), JSON.stringify({ dependencies: { express: "*" } }));
-    await writeFile(join(root, "src", "api.ts"), `export function loadUsers(){ return fetch("/users") }`);
-    await writeFile(join(serverRoot, "src", "server.ts"), `import express from "express"; const app=express(); app.get("/users", (_req,res)=>res.send([]));`);
-    const frontend = await engine.registerRepository(root); const backend = await engine.registerRepository(serverRoot);
-    const indexed = await engine.indexRepository(backend.repositoryId); await engine.indexRepository(frontend.repositoryId);
-    const result = new ContextEngine(engine.getDatabase()).retrieve({ schemaVersion: "1.0", repositoryIds: [frontend.repositoryId, backend.repositoryId], query: "GET /users" });
-    expect(result.matches.some((item) => item.kind === "endpoint" && item.snapshotId === indexed.snapshotId && item.relativePath === "src/server.ts")).toBe(true);
-    expect(result.matches.some((item) => item.kind === "relationship" && item.relation === "calls-endpoint" && item.confidence === "verified")).toBe(true);
-  } finally { engine.close(); await rm(root, { recursive: true, force: true }); await rm(serverRoot, { recursive: true, force: true }); }
+    await writeFile(
+      join(root, "package.json"),
+      JSON.stringify({ dependencies: { react: "*" } }),
+    );
+    await writeFile(
+      join(serverRoot, "package.json"),
+      JSON.stringify({ dependencies: { express: "*" } }),
+    );
+    await writeFile(
+      join(root, "src", "api.ts"),
+      `export function loadUsers(){ return fetch("/users") }`,
+    );
+    await writeFile(
+      join(serverRoot, "src", "server.ts"),
+      `import express from "express"; const app=express(); app.get("/users", (_req,res)=>res.send([]));`,
+    );
+    const frontend = await engine.registerRepository(root);
+    const backend = await engine.registerRepository(serverRoot);
+    const indexed = await engine.indexRepository(backend.repositoryId);
+    await engine.indexRepository(frontend.repositoryId);
+    const result = new ContextEngine(engine.getDatabase()).retrieve({
+      schemaVersion: "1.0",
+      repositoryIds: [frontend.repositoryId, backend.repositoryId],
+      query: "GET /users",
+    });
+    expect(
+      result.matches.some(
+        (item) =>
+          item.kind === "endpoint" &&
+          item.snapshotId === indexed.snapshotId &&
+          item.relativePath === "src/server.ts",
+      ),
+    ).toBe(true);
+    expect(
+      result.matches.some(
+        (item) =>
+          item.kind === "relationship" &&
+          item.relation === "calls-endpoint" &&
+          item.confidence === "verified",
+      ),
+    ).toBe(true);
+  } finally {
+    engine.close();
+    await rm(root, { recursive: true, force: true });
+    await rm(serverRoot, { recursive: true, force: true });
+  }
 });

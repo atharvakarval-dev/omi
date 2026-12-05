@@ -1,19 +1,35 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { indexRepository, linkRepository, registerRepository, reportRepositorySnapshot, searchRepositories } from "./index";
+import {
+  indexRepository,
+  linkRepository,
+  registerRepository,
+  reportRepositorySnapshot,
+  searchRepositories,
+} from "./index";
 
 const execFileAsync = promisify(execFile);
 
 async function main(): Promise<void> {
   const [command, ...args] = process.argv.slice(2);
   if (command === "search") {
-    const [repositoryId, ...queryParts] = args; const query = queryParts.join(" ").trim();
-    if (!repositoryId || !query) { console.info("Usage: omi-agent search <repository-id> <query>"); process.exitCode = 2; return; }
-    console.info(JSON.stringify(await searchRepositories([repositoryId], query), null, 2)); return;
+    const [repositoryId, ...queryParts] = args;
+    const query = queryParts.join(" ").trim();
+    if (!repositoryId || !query) {
+      console.info("Usage: omi-agent search <repository-id> <query>");
+      process.exitCode = 2;
+      return;
+    }
+    console.info(
+      JSON.stringify(await searchRepositories([repositoryId], query), null, 2),
+    );
+    return;
   }
   const [rootPath] = args;
   if (command !== "index" || !rootPath) {
-    console.info("Usage: omi-agent index <repository-path> | omi-agent search <repository-id> <query>");
+    console.info(
+      "Usage: omi-agent index <repository-path> | omi-agent search <repository-id> <query>",
+    );
     process.exitCode = 2;
     return;
   }
@@ -55,7 +71,11 @@ async function main(): Promise<void> {
       remoteUrl,
     );
     await linkRepository(index.rootPath, registered.id);
-    await reportRepositorySnapshot({ apiUrl, installationToken }, registered.id, index);
+    await reportRepositorySnapshot(
+      { apiUrl, installationToken },
+      registered.id,
+      index,
+    );
     console.info(
       "Connected repository " +
         registered.name +

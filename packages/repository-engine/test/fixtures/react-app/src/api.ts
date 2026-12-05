@@ -1,1 +1,3 @@
-export async function loadUsers() { return fetch("/api/users"); }
+export async function loadUsers() {
+  return fetch("/api/users");
+}

@@ -3,10 +3,21 @@ import { z } from "zod";
 export const REPOSITORY_INDEX_SCHEMA_VERSION = "1.0" as const;
 export const FRAMEWORK_ADAPTER_API_VERSION = "1.0" as const;
 
-export const RepositoryLanguageSchema = z.enum(["typescript", "javascript", "json", "unknown"]);
+export const RepositoryLanguageSchema = z.enum([
+  "typescript",
+  "javascript",
+  "json",
+  "unknown",
+]);
 export type RepositoryLanguage = z.infer<typeof RepositoryLanguageSchema>;
 
-export const FrameworkSchema = z.enum(["typescript", "react", "nestjs", "express", "mongoose"]);
+export const FrameworkSchema = z.enum([
+  "typescript",
+  "react",
+  "nestjs",
+  "express",
+  "mongoose",
+]);
 export type Framework = z.infer<typeof FrameworkSchema>;
 
 export const RepositoryIndexStatsSchema = z.object({
@@ -57,17 +68,23 @@ export const RepositoryRetrievalRequestSchema = z.object({
   query: z.string().trim().min(1).max(1000),
   repositoryIds: z.array(z.string().uuid()).min(1).max(50),
   snapshotId: z.string().uuid().optional(),
-  kinds: z.array(z.enum(["file", "symbol", "endpoint", "api-call", "relationship"])).optional(),
+  kinds: z
+    .array(z.enum(["file", "symbol", "endpoint", "api-call", "relationship"]))
+    .optional(),
   limit: z.number().int().min(1).max(100).default(20),
 });
-export type RepositoryRetrievalRequest = z.infer<typeof RepositoryRetrievalRequestSchema>;
+export type RepositoryRetrievalRequest = z.infer<
+  typeof RepositoryRetrievalRequestSchema
+>;
 
 export const RepositoryRetrievalResponseSchema = z.object({
   schemaVersion: z.literal(REPOSITORY_INDEX_SCHEMA_VERSION),
   query: z.string(),
   matches: z.array(RepositoryEvidenceSchema),
 });
-export type RepositoryRetrievalResponse = z.infer<typeof RepositoryRetrievalResponseSchema>;
+export type RepositoryRetrievalResponse = z.infer<
+  typeof RepositoryRetrievalResponseSchema
+>;
 
 export const RepositoryIndexReportSchema = z.object({
   schemaVersion: z.literal(REPOSITORY_INDEX_SCHEMA_VERSION),

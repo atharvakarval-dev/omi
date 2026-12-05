@@ -1,1 +1,6 @@
-{"name":"nestjs-fixture","dependencies":{"@nestjs/common":"*"}}
+{
+  "name": "nestjs-fixture",
+  "dependencies": {
+    "@nestjs/common": "*"
+  }
+}

@@ -1,1 +1,6 @@
-{"name":"mongoose-fixture","dependencies":{"mongoose":"*"}}
+{
+  "name": "mongoose-fixture",
+  "dependencies": {
+    "mongoose": "*"
+  }
+}

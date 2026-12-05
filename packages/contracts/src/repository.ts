@@ -1,7 +1,12 @@
 import { z } from "zod";
 
 export const RepositoryIndexSchemaVersion = "1.0" as const;
-export const RepositoryIndexStateSchema = z.enum(["idle", "indexing", "ready", "failed"]);
+export const RepositoryIndexStateSchema = z.enum([
+  "idle",
+  "indexing",
+  "ready",
+  "failed",
+]);
 export const RepositoryIndexStatisticsSchema = z.object({
   fileCount: z.number().int().nonnegative(),
   symbolCount: z.number().int().nonnegative(),
@@ -19,8 +24,13 @@ export const RepositoryIndexStatusSchema = z.object({
   snapshotId: z.string().uuid().nullable(),
   branch: z.string().max(255).nullable(),
   commitSha: z.string().max(128).nullable(),
-  workingTreeHash: z.string().regex(/^[a-f0-9]{64}$/).nullable(),
-  frameworks: z.array(z.enum(["typescript", "react", "nestjs", "express", "mongoose"])),
+  workingTreeHash: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .nullable(),
+  frameworks: z.array(
+    z.enum(["typescript", "react", "nestjs", "express", "mongoose"]),
+  ),
   stats: RepositoryIndexStatisticsSchema,
   startedAt: z.string().datetime({ offset: true }).nullable(),
   indexedAt: z.string().datetime({ offset: true }).nullable(),
@@ -34,7 +44,9 @@ export const RepositoryIndexReportSchema = z.object({
   branch: z.string().max(255),
   commitSha: z.string().max(128),
   workingTreeHash: z.string().regex(/^[a-f0-9]{64}$/),
-  frameworks: z.array(z.enum(["typescript", "react", "nestjs", "express", "mongoose"])),
+  frameworks: z.array(
+    z.enum(["typescript", "react", "nestjs", "express", "mongoose"]),
+  ),
   stats: RepositoryIndexStatisticsSchema,
   indexedAt: z.string().datetime({ offset: true }),
 });
@@ -45,10 +57,14 @@ export const RepositoryRetrievalRequestSchema = z.object({
   query: z.string().trim().min(1).max(1000),
   repositoryIds: z.array(z.string().uuid()).min(1).max(50),
   snapshotId: z.string().uuid().optional(),
-  kinds: z.array(z.enum(["file", "symbol", "endpoint", "api-call", "relationship"])).optional(),
+  kinds: z
+    .array(z.enum(["file", "symbol", "endpoint", "api-call", "relationship"]))
+    .optional(),
   limit: z.number().int().min(1).max(100).default(20),
 });
-export type RepositoryRetrievalRequest = z.infer<typeof RepositoryRetrievalRequestSchema>;
+export type RepositoryRetrievalRequest = z.infer<
+  typeof RepositoryRetrievalRequestSchema
+>;
 
 export const RepositoryEvidenceSchema = z.object({
   repositoryId: z.string().uuid(),
@@ -72,4 +88,6 @@ export const RepositoryRetrievalResponseSchema = z.object({
   query: z.string(),
   matches: z.array(RepositoryEvidenceSchema),
 });
-export type RepositoryRetrievalResponse = z.infer<typeof RepositoryRetrievalResponseSchema>;
+export type RepositoryRetrievalResponse = z.infer<
+  typeof RepositoryRetrievalResponseSchema
+>;

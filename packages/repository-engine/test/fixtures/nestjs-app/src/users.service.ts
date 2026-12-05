@@ -1,1 +1,5 @@
-export class UsersService { findOne() { return { id: 1 }; } }
+export class UsersService {
+  findOne() {
+    return { id: 1 };
+  }
+}

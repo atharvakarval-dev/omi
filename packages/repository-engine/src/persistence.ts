@@ -2,24 +2,50 @@ import { createHash, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { dirname, resolve } from "node:path";
 import { mkdirSync } from "node:fs";
-import type { AnalyzedSourceFile, RepositorySnapshotMeta, RegisteredRepository } from "./types";
+import type {
+  AnalyzedSourceFile,
+  RepositorySnapshotMeta,
+  RegisteredRepository,
+} from "./types";
 import type { Framework } from "./contracts";
 
 export interface PreviousFileVersion {
-  readonly fileId: string; readonly fileVersionId: string; readonly relativePath: string;
-  readonly contentHash: string; readonly content: string; readonly language: string; readonly lineCount: number;
+  readonly fileId: string;
+  readonly fileVersionId: string;
+  readonly relativePath: string;
+  readonly contentHash: string;
+  readonly content: string;
+  readonly language: string;
+  readonly lineCount: number;
 }
 export interface SnapshotFileInput {
-  readonly file: AnalyzedSourceFile; readonly reuseVersionId?: string; readonly renameFileId?: string;
+  readonly file: AnalyzedSourceFile;
+  readonly reuseVersionId?: string;
+  readonly renameFileId?: string;
 }
 export interface SnapshotWriteInput {
-  readonly repositoryId: string; readonly snapshot: RepositorySnapshotMeta; readonly frameworks: readonly Framework[];
+  readonly repositoryId: string;
+  readonly snapshot: RepositorySnapshotMeta;
+  readonly frameworks: readonly Framework[];
   readonly files: readonly SnapshotFileInput[];
-  readonly stats: { fileCount: number; symbolCount: number; dependencyCount: number; endpointCount: number; apiCallCount: number; excludedFileCount: number; reusedFileVersionCount: number };
+  readonly stats: {
+    fileCount: number;
+    symbolCount: number;
+    dependencyCount: number;
+    endpointCount: number;
+    apiCallCount: number;
+    excludedFileCount: number;
+    reusedFileVersionCount: number;
+  };
 }
 export interface SearchFileRow {
-  readonly repositoryId: string; readonly snapshotId: string; readonly fileVersionId: string;
-  readonly relativePath: string; readonly contentHash: string; readonly content: string; readonly language: string;
+  readonly repositoryId: string;
+  readonly snapshotId: string;
+  readonly fileVersionId: string;
+  readonly relativePath: string;
+  readonly contentHash: string;
+  readonly content: string;
+  readonly language: string;
 }
 
 const SCHEMA_VERSION = 1;
@@ -30,15 +56,22 @@ export class RepositoryDatabase {
 
   constructor(databasePath: string) {
     const path = resolve(databasePath);
-    if (databasePath !== ":memory:") mkdirSync(dirname(path), { recursive: true });
+    if (databasePath !== ":memory:")
+      mkdirSync(dirname(path), { recursive: true });
     this.db = new DatabaseSync(databasePath);
-    this.db.exec("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; PRAGMA synchronous=NORMAL;");
+    this.db.exec(
+      "PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; PRAGMA synchronous=NORMAL;",
+    );
     this.migrate();
   }
 
   private migrate(): void {
-    this.db.exec("CREATE TABLE IF NOT EXISTS schema_migrations(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);");
-    const current = this.db.prepare("SELECT MAX(version) AS version FROM schema_migrations").get() as { version: number | null };
+    this.db.exec(
+      "CREATE TABLE IF NOT EXISTS schema_migrations(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);",
+    );
+    const current = this.db
+      .prepare("SELECT MAX(version) AS version FROM schema_migrations")
+      .get() as { version: number | null };
     if ((current.version ?? 0) >= SCHEMA_VERSION) return;
     const statements = [
       "CREATE TABLE repositories(id TEXT PRIMARY KEY, external_id TEXT UNIQUE, root_path TEXT NOT NULL UNIQUE, name TEXT NOT NULL, frameworks_json TEXT NOT NULL DEFAULT '[]', created_at TEXT NOT NULL)",
@@ -62,130 +95,472 @@ export class RepositoryDatabase {
       "CREATE INDEX relationships_target_idx ON relationships(target_name,relation)",
       "CREATE VIRTUAL TABLE source_fts USING fts5(file_version_id UNINDEXED,relative_path UNINDEXED,content,tokenize='porter unicode61')",
       "CREATE TABLE indexing_jobs(id TEXT PRIMARY KEY, repository_id TEXT NOT NULL REFERENCES repositories(id) ON DELETE CASCADE, state TEXT NOT NULL CHECK(state IN ('indexing','ready','failed')), started_at TEXT NOT NULL, completed_at TEXT, error_message TEXT)",
-      "INSERT INTO schema_migrations(version,applied_at) VALUES(" + SCHEMA_VERSION + ",datetime('now'))",
+      "INSERT INTO schema_migrations(version,applied_at) VALUES(" +
+        SCHEMA_VERSION +
+        ",datetime('now'))",
     ];
-    this.transaction(() => { for (const statement of statements) this.db.exec(statement); });
+    this.transaction(() => {
+      for (const statement of statements) this.db.exec(statement);
+    });
   }
 
   transaction<T>(operation: () => T): T {
     this.db.exec("BEGIN IMMEDIATE");
-    try { const result = operation(); this.db.exec("COMMIT"); return result; }
-    catch (error) { this.db.exec("ROLLBACK"); throw error; }
+    try {
+      const result = operation();
+      this.db.exec("COMMIT");
+      return result;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
   }
 
-  registerRepository(rootPath: string, name: string, externalId?: string): RegisteredRepository {
-    const existing = this.db.prepare("SELECT id,external_id,root_path,name FROM repositories WHERE root_path=?").get(rootPath) as { id: string; external_id: string | null; root_path: string; name: string } | undefined;
+  registerRepository(
+    rootPath: string,
+    name: string,
+    externalId?: string,
+  ): RegisteredRepository {
+    const existing = this.db
+      .prepare(
+        "SELECT id,external_id,root_path,name FROM repositories WHERE root_path=?",
+      )
+      .get(rootPath) as
+      | {
+          id: string;
+          external_id: string | null;
+          root_path: string;
+          name: string;
+        }
+      | undefined;
     const id = existing?.id ?? randomUUID();
-    if (existing?.external_id && externalId && existing.external_id !== externalId) throw new Error("This local repository is already linked to a different remote repository.");
-    this.db.prepare("INSERT INTO repositories(id,external_id,root_path,name,created_at) VALUES(?,?,?,?,?) ON CONFLICT(root_path) DO UPDATE SET external_id=COALESCE(excluded.external_id,repositories.external_id),name=excluded.name")
-      .run(id, externalId ?? existing?.external_id ?? null, rootPath, name, new Date().toISOString());
+    if (
+      existing?.external_id &&
+      externalId &&
+      existing.external_id !== externalId
+    )
+      throw new Error(
+        "This local repository is already linked to a different remote repository.",
+      );
+    this.db
+      .prepare(
+        "INSERT INTO repositories(id,external_id,root_path,name,created_at) VALUES(?,?,?,?,?) ON CONFLICT(root_path) DO UPDATE SET external_id=COALESCE(excluded.external_id,repositories.external_id),name=excluded.name",
+      )
+      .run(
+        id,
+        externalId ?? existing?.external_id ?? null,
+        rootPath,
+        name,
+        new Date().toISOString(),
+      );
     return this.getRepository(id)!;
   }
 
   getRepository(identifier: string): RegisteredRepository | undefined {
-    const row = this.db.prepare("SELECT id,external_id,root_path,name FROM repositories WHERE id=? OR external_id=?").get(identifier, identifier) as { id: string; external_id: string | null; root_path: string; name: string } | undefined;
+    const row = this.db
+      .prepare(
+        "SELECT id,external_id,root_path,name FROM repositories WHERE id=? OR external_id=?",
+      )
+      .get(identifier, identifier) as
+      | {
+          id: string;
+          external_id: string | null;
+          root_path: string;
+          name: string;
+        }
+      | undefined;
     if (!row) return undefined;
-    const latest = this.db.prepare("SELECT frameworks_json FROM snapshots WHERE repository_id=? ORDER BY indexed_at DESC LIMIT 1").get(row.id) as { frameworks_json: string } | undefined;
-    return { repositoryId: row.external_id ?? row.id, externalRepositoryId: row.external_id, rootPath: row.root_path, name: row.name, frameworks: JSON.parse(latest?.frameworks_json ?? "[]") as Framework[] };
+    const latest = this.db
+      .prepare(
+        "SELECT frameworks_json FROM snapshots WHERE repository_id=? ORDER BY indexed_at DESC LIMIT 1",
+      )
+      .get(row.id) as { frameworks_json: string } | undefined;
+    return {
+      repositoryId: row.external_id ?? row.id,
+      externalRepositoryId: row.external_id,
+      rootPath: row.root_path,
+      name: row.name,
+      frameworks: JSON.parse(latest?.frameworks_json ?? "[]") as Framework[],
+    };
   }
 
   getInternalRepositoryId(identifier: string): string | undefined {
-    return (this.db.prepare("SELECT id FROM repositories WHERE id=? OR external_id=?").get(identifier, identifier) as { id: string } | undefined)?.id;
+    return (
+      this.db
+        .prepare("SELECT id FROM repositories WHERE id=? OR external_id=?")
+        .get(identifier, identifier) as { id: string } | undefined
+    )?.id;
   }
 
-  getSnapshotByHash(repositoryId: string, workingTreeHash: string): { id: string; branch: string | null; commitSha: string | null; workingTreeHash: string; frameworks: Framework[]; stats: SnapshotWriteInput["stats"]; indexedAt: string } | undefined {
-    const row = this.db.prepare("SELECT id,branch,commit_sha,working_tree_hash,frameworks_json,stats_json,indexed_at FROM snapshots WHERE repository_id=? AND working_tree_hash=?").get(repositoryId,workingTreeHash) as { id:string; branch:string|null; commit_sha:string|null; working_tree_hash:string; frameworks_json:string; stats_json:string; indexed_at:string } | undefined;
+  getSnapshotByHash(
+    repositoryId: string,
+    workingTreeHash: string,
+  ):
+    | {
+        id: string;
+        branch: string | null;
+        commitSha: string | null;
+        workingTreeHash: string;
+        frameworks: Framework[];
+        stats: SnapshotWriteInput["stats"];
+        indexedAt: string;
+      }
+    | undefined {
+    const row = this.db
+      .prepare(
+        "SELECT id,branch,commit_sha,working_tree_hash,frameworks_json,stats_json,indexed_at FROM snapshots WHERE repository_id=? AND working_tree_hash=?",
+      )
+      .get(repositoryId, workingTreeHash) as
+      | {
+          id: string;
+          branch: string | null;
+          commit_sha: string | null;
+          working_tree_hash: string;
+          frameworks_json: string;
+          stats_json: string;
+          indexed_at: string;
+        }
+      | undefined;
     if (!row) return undefined;
-    return { id:row.id, branch:row.branch, commitSha:row.commit_sha, workingTreeHash:row.working_tree_hash, frameworks:JSON.parse(row.frameworks_json) as Framework[], stats:JSON.parse(row.stats_json) as SnapshotWriteInput["stats"], indexedAt:row.indexed_at };
+    return {
+      id: row.id,
+      branch: row.branch,
+      commitSha: row.commit_sha,
+      workingTreeHash: row.working_tree_hash,
+      frameworks: JSON.parse(row.frameworks_json) as Framework[],
+      stats: JSON.parse(row.stats_json) as SnapshotWriteInput["stats"],
+      indexedAt: row.indexed_at,
+    };
+  }
+  touchSnapshot(snapshotId: string, indexedAt: string): void {
+    this.db
+      .prepare("UPDATE snapshots SET indexed_at=? WHERE id=?")
+      .run(indexedAt, snapshotId);
   }
 
-  getLatestSnapshot(repositoryId: string): { id: string; branch: string | null; commitSha: string | null; workingTreeHash: string; frameworks: Framework[]; stats: SnapshotWriteInput["stats"]; indexedAt: string } | undefined {
-    const row = this.db.prepare("SELECT id,branch,commit_sha,working_tree_hash,frameworks_json,stats_json,indexed_at FROM snapshots WHERE repository_id=? ORDER BY indexed_at DESC LIMIT 1").get(repositoryId) as { id:string; branch:string|null; commit_sha:string|null; working_tree_hash:string; frameworks_json:string; stats_json:string; indexed_at:string } | undefined;
+  getLatestSnapshot(repositoryId: string):
+    | {
+        id: string;
+        branch: string | null;
+        commitSha: string | null;
+        workingTreeHash: string;
+        frameworks: Framework[];
+        stats: SnapshotWriteInput["stats"];
+        indexedAt: string;
+      }
+    | undefined {
+    const row = this.db
+      .prepare(
+        "SELECT id,branch,commit_sha,working_tree_hash,frameworks_json,stats_json,indexed_at FROM snapshots WHERE repository_id=? ORDER BY indexed_at DESC LIMIT 1",
+      )
+      .get(repositoryId) as
+      | {
+          id: string;
+          branch: string | null;
+          commit_sha: string | null;
+          working_tree_hash: string;
+          frameworks_json: string;
+          stats_json: string;
+          indexed_at: string;
+        }
+      | undefined;
     if (!row) return undefined;
-    return { id:row.id, branch:row.branch, commitSha:row.commit_sha, workingTreeHash:row.working_tree_hash, frameworks:JSON.parse(row.frameworks_json) as Framework[], stats:JSON.parse(row.stats_json) as SnapshotWriteInput["stats"], indexedAt:row.indexed_at };
+    return {
+      id: row.id,
+      branch: row.branch,
+      commitSha: row.commit_sha,
+      workingTreeHash: row.working_tree_hash,
+      frameworks: JSON.parse(row.frameworks_json) as Framework[],
+      stats: JSON.parse(row.stats_json) as SnapshotWriteInput["stats"],
+      indexedAt: row.indexed_at,
+    };
   }
   getLatestSnapshotId(repositoryId: string): string | undefined {
-    return (this.db.prepare("SELECT id FROM snapshots WHERE repository_id=? ORDER BY indexed_at DESC LIMIT 1").get(repositoryId) as { id: string } | undefined)?.id;
+    return (
+      this.db
+        .prepare(
+          "SELECT id FROM snapshots WHERE repository_id=? ORDER BY indexed_at DESC LIMIT 1",
+        )
+        .get(repositoryId) as { id: string } | undefined
+    )?.id;
   }
-  getDb(): DatabaseSync { return this.db; }
+  getDb(): DatabaseSync {
+    return this.db;
+  }
 
   getLatestFiles(repositoryId: string): PreviousFileVersion[] {
     const snapshotId = this.getLatestSnapshotId(repositoryId);
     if (!snapshotId) return [];
-    return this.db.prepare("SELECT f.id AS fileId,fv.id AS fileVersionId,sf.relative_path AS relativePath,fv.content_hash AS contentHash,fv.content,fv.language,fv.line_count AS lineCount FROM snapshot_files sf JOIN file_versions fv ON fv.id=sf.file_version_id JOIN files f ON f.id=fv.file_id WHERE sf.snapshot_id=?")
+    return this.db
+      .prepare(
+        "SELECT f.id AS fileId,fv.id AS fileVersionId,sf.relative_path AS relativePath,fv.content_hash AS contentHash,fv.content,fv.language,fv.line_count AS lineCount FROM snapshot_files sf JOIN file_versions fv ON fv.id=sf.file_version_id JOIN files f ON f.id=fv.file_id WHERE sf.snapshot_id=?",
+      )
       .all(snapshotId) as unknown as PreviousFileVersion[];
   }
 
   writeSnapshot(input: SnapshotWriteInput): void {
     this.transaction(() => {
-      if (!this.db.prepare("SELECT id FROM repositories WHERE id=?").get(input.repositoryId)) throw new Error("Repository must be registered before indexing.");
-      this.db.prepare("INSERT INTO snapshots(id,repository_id,branch,commit_sha,working_tree_hash,frameworks_json,stats_json,indexed_at) VALUES(?,?,?,?,?,?,?,?)")
-        .run(input.snapshot.snapshotId,input.repositoryId,input.snapshot.branch,input.snapshot.commitSha,input.snapshot.workingTreeHash,JSON.stringify(input.frameworks),JSON.stringify(input.stats),input.snapshot.indexedAt);
-      this.db.prepare("UPDATE files SET deleted_at=? WHERE repository_id=?").run(input.snapshot.indexedAt,input.repositoryId);
+      if (
+        !this.db
+          .prepare("SELECT id FROM repositories WHERE id=?")
+          .get(input.repositoryId)
+      )
+        throw new Error("Repository must be registered before indexing.");
+      this.db
+        .prepare(
+          "INSERT INTO snapshots(id,repository_id,branch,commit_sha,working_tree_hash,frameworks_json,stats_json,indexed_at) VALUES(?,?,?,?,?,?,?,?)",
+        )
+        .run(
+          input.snapshot.snapshotId,
+          input.repositoryId,
+          input.snapshot.branch,
+          input.snapshot.commitSha,
+          input.snapshot.workingTreeHash,
+          JSON.stringify(input.frameworks),
+          JSON.stringify(input.stats),
+          input.snapshot.indexedAt,
+        );
+      this.db
+        .prepare("UPDATE files SET deleted_at=? WHERE repository_id=?")
+        .run(input.snapshot.indexedAt, input.repositoryId);
       for (const item of input.files) {
         const file = item.file;
         let fileId = item.renameFileId;
         if (fileId) {
-          this.db.prepare("UPDATE files SET current_path=?,deleted_at=NULL WHERE id=?").run(file.relativePath,fileId);
+          this.db
+            .prepare(
+              "UPDATE files SET current_path=?,deleted_at=NULL WHERE id=?",
+            )
+            .run(file.relativePath, fileId);
         } else {
-          const old = this.db.prepare("SELECT id FROM files WHERE repository_id=? AND current_path=?").get(input.repositoryId,file.relativePath) as { id: string } | undefined;
+          const old = this.db
+            .prepare(
+              "SELECT id FROM files WHERE repository_id=? AND current_path=?",
+            )
+            .get(input.repositoryId, file.relativePath) as
+            { id: string } | undefined;
           fileId = old?.id ?? randomUUID();
-          this.db.prepare("INSERT INTO files(id,repository_id,current_path,created_at,deleted_at) VALUES(?,?,?,?,NULL) ON CONFLICT(repository_id,current_path) DO UPDATE SET deleted_at=NULL")
-            .run(fileId,input.repositoryId,file.relativePath,input.snapshot.indexedAt);
+          this.db
+            .prepare(
+              "INSERT INTO files(id,repository_id,current_path,created_at,deleted_at) VALUES(?,?,?,?,NULL) ON CONFLICT(repository_id,current_path) DO UPDATE SET deleted_at=NULL",
+            )
+            .run(
+              fileId,
+              input.repositoryId,
+              file.relativePath,
+              input.snapshot.indexedAt,
+            );
         }
         let versionId = item.reuseVersionId;
         if (!versionId) {
-          const oldVersion = this.db.prepare("SELECT id FROM file_versions WHERE file_id=? AND content_hash=? AND relative_path=?").get(fileId,file.contentHash,file.relativePath) as { id: string } | undefined;
+          const oldVersion = this.db
+            .prepare(
+              "SELECT id FROM file_versions WHERE file_id=? AND content_hash=? AND relative_path=?",
+            )
+            .get(fileId, file.contentHash, file.relativePath) as
+            { id: string } | undefined;
           versionId = oldVersion?.id ?? randomUUID();
           if (!oldVersion) {
-            this.db.prepare("INSERT INTO file_versions(id,file_id,relative_path,content_hash,content,language,line_count,created_at) VALUES(?,?,?,?,?,?,?,?)")
-              .run(versionId,fileId,file.relativePath,file.contentHash,file.content,file.language,file.lineCount,input.snapshot.indexedAt);
-            this.persistAnalysis(input.repositoryId,input.snapshot.snapshotId,versionId,file);
+            this.db
+              .prepare(
+                "INSERT INTO file_versions(id,file_id,relative_path,content_hash,content,language,line_count,created_at) VALUES(?,?,?,?,?,?,?,?)",
+              )
+              .run(
+                versionId,
+                fileId,
+                file.relativePath,
+                file.contentHash,
+                file.content,
+                file.language,
+                file.lineCount,
+                input.snapshot.indexedAt,
+              );
+            this.persistAnalysis(
+              input.repositoryId,
+              input.snapshot.snapshotId,
+              versionId,
+              file,
+            );
           }
         }
-        this.db.prepare("INSERT INTO snapshot_files(snapshot_id,file_version_id,relative_path) VALUES(?,?,?)").run(input.snapshot.snapshotId,versionId,file.relativePath);
+        this.db
+          .prepare(
+            "INSERT INTO snapshot_files(snapshot_id,file_version_id,relative_path) VALUES(?,?,?)",
+          )
+          .run(input.snapshot.snapshotId, versionId, file.relativePath);
       }
-      const counts = this.db.prepare("SELECT (SELECT COUNT(*) FROM symbol_versions sv JOIN snapshot_files sf ON sf.file_version_id=sv.file_version_id WHERE sf.snapshot_id=?) AS symbolCount,(SELECT COUNT(*) FROM dependencies d JOIN snapshot_files sf ON sf.file_version_id=d.file_version_id WHERE sf.snapshot_id=?) AS dependencyCount,(SELECT COUNT(*) FROM endpoints e JOIN snapshot_files sf ON sf.file_version_id=e.file_version_id WHERE sf.snapshot_id=?) AS endpointCount,(SELECT COUNT(*) FROM api_calls a JOIN snapshot_files sf ON sf.file_version_id=a.file_version_id WHERE sf.snapshot_id=?) AS apiCallCount").get(input.snapshot.snapshotId,input.snapshot.snapshotId,input.snapshot.snapshotId,input.snapshot.snapshotId) as {symbolCount:number;dependencyCount:number;endpointCount:number;apiCallCount:number};
-      const stats = {...input.stats,...counts};
-      this.db.prepare("UPDATE snapshots SET stats_json=? WHERE id=?").run(JSON.stringify(stats),input.snapshot.snapshotId);
+      const counts = this.db
+        .prepare(
+          "SELECT (SELECT COUNT(*) FROM symbol_versions sv JOIN snapshot_files sf ON sf.file_version_id=sv.file_version_id WHERE sf.snapshot_id=?) AS symbolCount,(SELECT COUNT(*) FROM dependencies d JOIN snapshot_files sf ON sf.file_version_id=d.file_version_id WHERE sf.snapshot_id=?) AS dependencyCount,(SELECT COUNT(*) FROM endpoints e JOIN snapshot_files sf ON sf.file_version_id=e.file_version_id WHERE sf.snapshot_id=?) AS endpointCount,(SELECT COUNT(*) FROM api_calls a JOIN snapshot_files sf ON sf.file_version_id=a.file_version_id WHERE sf.snapshot_id=?) AS apiCallCount",
+        )
+        .get(
+          input.snapshot.snapshotId,
+          input.snapshot.snapshotId,
+          input.snapshot.snapshotId,
+          input.snapshot.snapshotId,
+        ) as {
+        symbolCount: number;
+        dependencyCount: number;
+        endpointCount: number;
+        apiCallCount: number;
+      };
+      const stats = { ...input.stats, ...counts };
+      this.db
+        .prepare("UPDATE snapshots SET stats_json=? WHERE id=?")
+        .run(JSON.stringify(stats), input.snapshot.snapshotId);
     });
   }
 
-  private persistAnalysis(repositoryId: string,snapshotId: string,fileVersionId: string,file: AnalyzedSourceFile): void {
-    const insertSymbol=this.db.prepare("INSERT INTO symbols(id,repository_id,stable_key,created_at) VALUES(?,?,?,?) ON CONFLICT(repository_id,stable_key) DO NOTHING");
-    const findSymbol=this.db.prepare("SELECT id FROM symbols WHERE repository_id=? AND stable_key=?");
-    const insertSymbolVersion=this.db.prepare("INSERT INTO symbol_versions(id,snapshot_id,file_version_id,symbol_id,name,qualified_name,kind,signature,start_line,end_line,exported) VALUES(?,?,?,?,?,?,?,?,?,?,?)");
-    for(const symbol of file.symbols){
-      const key=file.relativePath+"\0"+symbol.stableKey;
-      insertSymbol.run(stableUuid(repositoryId+"\0"+key),repositoryId,key,new Date().toISOString());
-      const symbolId=(findSymbol.get(repositoryId,key) as {id:string}).id;
-      insertSymbolVersion.run(randomUUID(),snapshotId,fileVersionId,symbolId,symbol.name,symbol.qualifiedName,symbol.kind,symbol.signature,symbol.startLine,symbol.endLine,symbol.exported?1:0);
+  private persistAnalysis(
+    repositoryId: string,
+    snapshotId: string,
+    fileVersionId: string,
+    file: AnalyzedSourceFile,
+  ): void {
+    const insertSymbol = this.db.prepare(
+      "INSERT INTO symbols(id,repository_id,stable_key,created_at) VALUES(?,?,?,?) ON CONFLICT(repository_id,stable_key) DO NOTHING",
+    );
+    const findSymbol = this.db.prepare(
+      "SELECT id FROM symbols WHERE repository_id=? AND stable_key=?",
+    );
+    const insertSymbolVersion = this.db.prepare(
+      "INSERT INTO symbol_versions(id,snapshot_id,file_version_id,symbol_id,name,qualified_name,kind,signature,start_line,end_line,exported) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+    );
+    for (const symbol of file.symbols) {
+      const key = file.relativePath + "\0" + symbol.stableKey;
+      insertSymbol.run(
+        stableUuid(repositoryId + "\0" + key),
+        repositoryId,
+        key,
+        new Date().toISOString(),
+      );
+      const symbolId = (findSymbol.get(repositoryId, key) as { id: string }).id;
+      insertSymbolVersion.run(
+        randomUUID(),
+        snapshotId,
+        fileVersionId,
+        symbolId,
+        symbol.name,
+        symbol.qualifiedName,
+        symbol.kind,
+        symbol.signature,
+        symbol.startLine,
+        symbol.endLine,
+        symbol.exported ? 1 : 0,
+      );
     }
-    const dep=this.db.prepare("INSERT INTO dependencies(id,file_version_id,specifier,target_relative_path,imported_names_json,dependency_kind,confidence) VALUES(?,?,?,?,?,?,?)");
-    for(const item of file.dependencies) dep.run(randomUUID(),fileVersionId,item.specifier,item.targetRelativePath,JSON.stringify(item.importedNames),item.dependencyKind,item.confidence);
-    const endpoint=this.db.prepare("INSERT INTO endpoints(id,file_version_id,method,path,handler_name,framework,confidence,start_line,end_line) VALUES(?,?,?,?,?,?,?,?,?)");
-    for(const item of file.endpoints) endpoint.run(randomUUID(),fileVersionId,item.method,item.path,item.handlerName,item.framework,item.confidence,item.startLine,item.endLine);
-    const call=this.db.prepare("INSERT INTO api_calls(id,file_version_id,method,path,client_name,confidence,start_line,end_line) VALUES(?,?,?,?,?,?,?,?)");
-    for(const item of file.apiCalls) call.run(randomUUID(),fileVersionId,item.method,item.path,item.clientName,item.confidence,item.startLine,item.endLine);
-    const relation=this.db.prepare("INSERT INTO relationships(id,file_version_id,source_key,target_key,target_name,relation,confidence,relative_path,start_line,end_line,evidence) VALUES(?,?,?,?,?,?,?,?,?,?,?)");
-    for(const item of file.relations) relation.run(randomUUID(),fileVersionId,item.sourceKey,item.targetKey,item.targetName,item.relation,item.confidence,item.relativePath,item.startLine,item.endLine,item.evidence);
-    this.db.prepare("INSERT INTO source_fts(file_version_id,relative_path,content) VALUES(?,?,?)").run(fileVersionId,file.relativePath,file.content);
+    const dep = this.db.prepare(
+      "INSERT INTO dependencies(id,file_version_id,specifier,target_relative_path,imported_names_json,dependency_kind,confidence) VALUES(?,?,?,?,?,?,?)",
+    );
+    for (const item of file.dependencies)
+      dep.run(
+        randomUUID(),
+        fileVersionId,
+        item.specifier,
+        item.targetRelativePath,
+        JSON.stringify(item.importedNames),
+        item.dependencyKind,
+        item.confidence,
+      );
+    const endpoint = this.db.prepare(
+      "INSERT INTO endpoints(id,file_version_id,method,path,handler_name,framework,confidence,start_line,end_line) VALUES(?,?,?,?,?,?,?,?,?)",
+    );
+    for (const item of file.endpoints)
+      endpoint.run(
+        randomUUID(),
+        fileVersionId,
+        item.method,
+        item.path,
+        item.handlerName,
+        item.framework,
+        item.confidence,
+        item.startLine,
+        item.endLine,
+      );
+    const call = this.db.prepare(
+      "INSERT INTO api_calls(id,file_version_id,method,path,client_name,confidence,start_line,end_line) VALUES(?,?,?,?,?,?,?,?)",
+    );
+    for (const item of file.apiCalls)
+      call.run(
+        randomUUID(),
+        fileVersionId,
+        item.method,
+        item.path,
+        item.clientName,
+        item.confidence,
+        item.startLine,
+        item.endLine,
+      );
+    const relation = this.db.prepare(
+      "INSERT INTO relationships(id,file_version_id,source_key,target_key,target_name,relation,confidence,relative_path,start_line,end_line,evidence) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+    );
+    for (const item of file.relations)
+      relation.run(
+        randomUUID(),
+        fileVersionId,
+        item.sourceKey,
+        item.targetKey,
+        item.targetName,
+        item.relation,
+        item.confidence,
+        item.relativePath,
+        item.startLine,
+        item.endLine,
+        item.evidence,
+      );
+    this.db
+      .prepare(
+        "INSERT INTO source_fts(file_version_id,relative_path,content) VALUES(?,?,?)",
+      )
+      .run(fileVersionId, file.relativePath, file.content);
   }
 
-  startJob(repositoryId:string):string{
-    const id=randomUUID();
-    this.db.prepare("INSERT INTO indexing_jobs(id,repository_id,state,started_at) VALUES(?,?,'indexing',?)").run(id,repositoryId,new Date().toISOString());
+  startJob(repositoryId: string): string {
+    const id = randomUUID();
+    this.db
+      .prepare(
+        "INSERT INTO indexing_jobs(id,repository_id,state,started_at) VALUES(?,?,'indexing',?)",
+      )
+      .run(id, repositoryId, new Date().toISOString());
     return id;
   }
-  completeJob(jobId:string,state:"ready"|"failed",errorMessage?:string):void{
-    this.db.prepare("UPDATE indexing_jobs SET state=?,completed_at=?,error_message=? WHERE id=?").run(state,new Date().toISOString(),errorMessage?.slice(0,1000)??null,jobId);
+  completeJob(
+    jobId: string,
+    state: "ready" | "failed",
+    errorMessage?: string,
+  ): void {
+    this.db
+      .prepare(
+        "UPDATE indexing_jobs SET state=?,completed_at=?,error_message=? WHERE id=?",
+      )
+      .run(
+        state,
+        new Date().toISOString(),
+        errorMessage?.slice(0, 1000) ?? null,
+        jobId,
+      );
   }
-  close():void{if(this.closed)return;this.closed=true;this.db.close();}
+  close(): void {
+    if (this.closed) return;
+    this.closed = true;
+    this.db.close();
+  }
 }
 
-function stableUuid(value:string):string{
-  const bytes=createHash("sha256").update(value).digest().subarray(0,16);
-  bytes[6]=(bytes[6]&0x0f)|0x50; bytes[8]=(bytes[8]&0x3f)|0x80;
-  const hex=bytes.toString("hex");
-  return hex.slice(0,8)+"-"+hex.slice(8,12)+"-"+hex.slice(12,16)+"-"+hex.slice(16,20)+"-"+hex.slice(20);
+function stableUuid(value: string): string {
+  const bytes = createHash("sha256").update(value).digest().subarray(0, 16);
+  bytes[6] = (bytes[6] & 0x0f) | 0x50;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = bytes.toString("hex");
+  return (
+    hex.slice(0, 8) +
+    "-" +
+    hex.slice(8, 12) +
+    "-" +
+    hex.slice(12, 16) +
+    "-" +
+    hex.slice(16, 20) +
+    "-" +
+    hex.slice(20)
+  );
 }

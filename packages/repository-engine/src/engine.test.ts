@@ -6,14 +6,27 @@ import { RepositoryEngine } from "./engine";
 import { resolve } from "node:path";
 
 const roots: string[] = [];
-afterEach(async () => { for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }); });
+afterEach(async () => {
+  for (const root of roots.splice(0))
+    await rm(root, { recursive: true, force: true });
+});
 
 async function fixture(): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "omi-engine-")); roots.push(root);
+  const root = await mkdtemp(join(tmpdir(), "omi-engine-"));
+  roots.push(root);
   await mkdir(join(root, "src"));
-  await writeFile(join(root, "package.json"), JSON.stringify({ dependencies: { react: "*", express: "*" } }));
-  await writeFile(join(root, "src", "client.tsx"), `import React from "react";\nexport function Client(){ return <button/> }\nfetch("/v1/users")`);
-  await writeFile(join(root, "src", "api.ts"), `import express from "express"; const app=express(); app.get("/v1/users", (req,res)=>res.send([]));`);
+  await writeFile(
+    join(root, "package.json"),
+    JSON.stringify({ dependencies: { react: "*", express: "*" } }),
+  );
+  await writeFile(
+    join(root, "src", "client.tsx"),
+    `import React from "react";\nexport function Client(){ return <button/> }\nfetch("/v1/users")`,
+  );
+  await writeFile(
+    join(root, "src", "api.ts"),
+    `import express from "express"; const app=express(); app.get("/v1/users", (req,res)=>res.send([]));`,
+  );
   return root;
 }
 
@@ -35,9 +48,27 @@ describe("RepositoryEngine", () => {
       expect(mongooseIndex.frameworks).toContain("mongoose");
       expect(nestIndex.stats.endpointCount).toBe(1);
       const db = engine.getDatabase().getDb();
-      expect((db.prepare("SELECT COUNT(*) AS n FROM dependencies WHERE specifier='./users.service' AND confidence='verified'").get() as { n: number }).n).toBe(1);
-      expect((db.prepare("SELECT COUNT(*) AS n FROM relationships WHERE relation='injects' AND target_name='UsersService'").get() as { n: number }).n).toBe(1);
-    } finally { engine.close(); }
+      expect(
+        (
+          db
+            .prepare(
+              "SELECT COUNT(*) AS n FROM dependencies WHERE specifier='./users.service' AND confidence='verified'",
+            )
+            .get() as { n: number }
+        ).n,
+      ).toBe(1);
+      expect(
+        (
+          db
+            .prepare(
+              "SELECT COUNT(*) AS n FROM relationships WHERE relation='injects' AND target_name='UsersService'",
+            )
+            .get() as { n: number }
+        ).n,
+      ).toBe(1);
+    } finally {
+      engine.close();
+    }
   });
   it("extracts symbols, routes and verified local imports while excluding secrets", async () => {
     const root = await fixture();
@@ -51,31 +82,85 @@ describe("RepositoryEngine", () => {
       expect(result.stats.symbolCount).toBeGreaterThan(0);
       expect(result.stats.endpointCount).toBe(1);
       const db = engine.getDatabase().getDb();
-      expect((db.prepare("SELECT COUNT(*) AS n FROM files WHERE current_path='.env'").get() as { n: number }).n).toBe(0);
-      expect((db.prepare("SELECT COUNT(*) AS n FROM api_calls WHERE path='/v1/users'").get() as { n: number }).n).toBe(1);
-    } finally { engine.close(); }
+      expect(
+        (
+          db
+            .prepare(
+              "SELECT COUNT(*) AS n FROM files WHERE current_path='.env'",
+            )
+            .get() as { n: number }
+        ).n,
+      ).toBe(0);
+      expect(
+        (
+          db
+            .prepare(
+              "SELECT COUNT(*) AS n FROM api_calls WHERE path='/v1/users'",
+            )
+            .get() as { n: number }
+        ).n,
+      ).toBe(1);
+    } finally {
+      engine.close();
+    }
   });
 
   it("updates incrementally and records deletion and rename in snapshot views", async () => {
-    const root = await fixture(); const dbPath = join(root, "..", "omi-test.sqlite");
+    const root = await fixture();
+    const dbPath = join(root, "..", "omi-test.sqlite");
     const engine = new RepositoryEngine({ databasePath: dbPath });
     try {
-      const registered = await engine.registerRepository(root); const first = await engine.indexRepository(registered.repositoryId);
+      const registered = await engine.registerRepository(root);
+      const first = await engine.indexRepository(registered.repositoryId);
       await rm(join(root, "src", "api.ts"));
-      await writeFile(join(root, "src", "renamed.ts"), `export function renamed(){ return 2 }`);
+      await writeFile(
+        join(root, "src", "renamed.ts"),
+        `export function renamed(){ return 2 }`,
+      );
       const second = await engine.indexRepository(registered.repositoryId);
       expect(second.snapshotId).not.toBe(first.snapshotId);
       expect(second.stats.reusedFileVersionCount).toBeGreaterThan(0);
       const db = engine.getDatabase().getDb();
-      expect((db.prepare("SELECT COUNT(*) AS n FROM snapshot_files WHERE snapshot_id=? AND relative_path='src/api.ts'").get(second.snapshotId) as { n: number }).n).toBe(0);
-      expect((db.prepare("SELECT COUNT(*) AS n FROM files WHERE current_path='src/renamed.ts' AND deleted_at IS NULL").get() as { n: number }).n).toBe(1);
-    } finally { engine.close(); await rm(dbPath, { force: true }); await rm(dbPath + "-wal", { force: true }); await rm(dbPath + "-shm", { force: true }); }
+      expect(
+        (
+          db
+            .prepare(
+              "SELECT COUNT(*) AS n FROM snapshot_files WHERE snapshot_id=? AND relative_path='src/api.ts'",
+            )
+            .get(second.snapshotId) as { n: number }
+        ).n,
+      ).toBe(0);
+      expect(
+        (
+          db
+            .prepare(
+              "SELECT COUNT(*) AS n FROM files WHERE current_path='src/renamed.ts' AND deleted_at IS NULL",
+            )
+            .get() as { n: number }
+        ).n,
+      ).toBe(1);
+    } finally {
+      engine.close();
+      await rm(dbPath, { force: true });
+      await rm(dbPath + "-wal", { force: true });
+      await rm(dbPath + "-shm", { force: true });
+    }
   });
 
   it("rejects paths outside the explicitly configured repository root", async () => {
-    const root = await fixture(); const other = await mkdtemp(join(tmpdir(), "omi-outside-")); roots.push(other);
-    const engine = new RepositoryEngine({ databasePath: ":memory:", allowedRoots: [root] });
-    try { await expect(engine.registerRepository(other)).rejects.toThrow(/allowlist/); }
-    finally { engine.close(); }
+    const root = await fixture();
+    const other = await mkdtemp(join(tmpdir(), "omi-outside-"));
+    roots.push(other);
+    const engine = new RepositoryEngine({
+      databasePath: ":memory:",
+      allowedRoots: [root],
+    });
+    try {
+      await expect(engine.registerRepository(other)).rejects.toThrow(
+        /allowlist/,
+      );
+    } finally {
+      engine.close();
+    }
   });
 });

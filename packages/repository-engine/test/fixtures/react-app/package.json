@@ -1,1 +1,6 @@
-{"name":"react-fixture","dependencies":{"react":"*"}}
+{
+  "name": "react-fixture",
+  "dependencies": {
+    "react": "*"
+  }
+}

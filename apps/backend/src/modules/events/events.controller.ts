@@ -8,7 +8,10 @@ import {
   Req,
   UseGuards,
 } from "@nestjs/common";
-import { EngineeringEventSchema, RepositoryIndexReportSchema } from "@omi/contracts";
+import {
+  EngineeringEventSchema,
+  RepositoryIndexReportSchema,
+} from "@omi/contracts";
 import type { EngineeringEvent, RepositoryIndexReport } from "@omi/contracts";
 import { z } from "zod";
 import {
@@ -87,13 +90,31 @@ export class EventsController {
     return this.events.listRepositories(request.installation);
   }
   @Post("repositories/:id/snapshots")
-  async reportSnapshot(@Req() request: AuthenticatedRequest, @Param("id") repositoryId: string, @Body() body: unknown) {
+  async reportSnapshot(
+    @Req() request: AuthenticatedRequest,
+    @Param("id") repositoryId: string,
+    @Body() body: unknown,
+  ) {
     const parsed = RepositoryIndexReportSchema.safeParse(body);
-    if (!parsed.success) throw new BadRequestException({ code: "INVALID_REPOSITORY_SNAPSHOT", issues: parsed.error.issues });
-    return this.events.reportRepositorySnapshot(request.installation, repositoryId, parsed.data as RepositoryIndexReport);
+    if (!parsed.success)
+      throw new BadRequestException({
+        code: "INVALID_REPOSITORY_SNAPSHOT",
+        issues: parsed.error.issues,
+      });
+    return this.events.reportRepositorySnapshot(
+      request.installation,
+      repositoryId,
+      parsed.data as RepositoryIndexReport,
+    );
   }
   @Get("repositories/:id/snapshots/latest")
-  latestSnapshot(@Req() request: AuthenticatedRequest, @Param("id") repositoryId: string) {
-    return this.events.getLatestRepositorySnapshot(request.installation, repositoryId);
+  latestSnapshot(
+    @Req() request: AuthenticatedRequest,
+    @Param("id") repositoryId: string,
+  ) {
+    return this.events.getLatestRepositorySnapshot(
+      request.installation,
+      repositoryId,
+    );
   }
 }
