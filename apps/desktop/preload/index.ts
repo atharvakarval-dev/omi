@@ -1,5 +1,8 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { SessionTimelineEvent } from "@omi/contracts";
+import type {
+  SessionTimelineEvent,
+  VisualRepositoryMatch,
+} from "@omi/contracts";
 import type {
   AutomaticScreenCaptureStatus,
   CaptureSource,
@@ -75,6 +78,8 @@ const desktopApi = {
     ipcRenderer.invoke("desktop:visual-session", sessionId),
   retryOcr: (jobId: string) => ipcRenderer.invoke("desktop:ocr-retry", jobId),
   cancelOcr: (jobId: string) => ipcRenderer.invoke("desktop:ocr-cancel", jobId),
+  openVisualMatch: (match: VisualRepositoryMatch) =>
+    ipcRenderer.invoke("desktop:open-visual-match", match) as Promise<boolean>,
   getDiskUsage: () => ipcRenderer.invoke("desktop:disk-usage"),
   requestAudioConsent: (source: "microphone" | "system_audio") =>
     ipcRenderer.invoke("desktop:audio-consent", source),

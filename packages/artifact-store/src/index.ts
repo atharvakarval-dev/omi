@@ -57,8 +57,9 @@ export class LocalArtifactStore {
       "PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;",
     );
     this.database.exec(
-      "CREATE TABLE IF NOT EXISTS artifacts(id TEXT PRIMARY KEY,sha256 TEXT NOT NULL UNIQUE,byte_length INTEGER NOT NULL,mime_type TEXT NOT NULL,session_id TEXT NOT NULL,captured_at TEXT NOT NULL,source TEXT NOT NULL,retention_until TEXT,relative_path TEXT NOT NULL UNIQUE,created_at TEXT NOT NULL)",
+      "CREATE TABLE IF NOT EXISTS artifacts(id TEXT PRIMARY KEY,sha256 TEXT NOT NULL,byte_length INTEGER NOT NULL,mime_type TEXT NOT NULL,session_id TEXT NOT NULL,captured_at TEXT NOT NULL,source TEXT NOT NULL,retention_until TEXT,relative_path TEXT NOT NULL,created_at TEXT NOT NULL,UNIQUE(session_id,sha256))",
     );
+    this.migrateContentAddressedArtifacts();
     this.database.exec(
       "CREATE TABLE IF NOT EXISTS session_retention(session_id TEXT PRIMARY KEY,retention_days INTEGER NOT NULL CHECK(retention_days BETWEEN 0 AND 3650))",
     );
@@ -107,8 +108,10 @@ export class LocalArtifactStore {
       };
     validateSignature(bytes, metadata.mimeType);
     const sha256 = createHash("sha256").update(bytes).digest("hex");
-    const existing = this.getByHash(sha256);
+    const existing = this.getByHash(sha256, metadata.sessionId);
     if (existing) return existing;
+    const sharedObject = this.getByHash(sha256);
+    if (sharedObject) return this.addSessionReference(sharedObject, metadata);
     if ((await this.diskUsageBytes()) + bytes.byteLength > this.maxDiskBytes)
       throw new Error("Local artifact storage limit reached.");
     const extension = MIME_EXTENSIONS[metadata.mimeType];
@@ -164,7 +167,7 @@ export class LocalArtifactStore {
           relativePath,
           row.createdAt,
         );
-      const stored = this.getByHash(sha256);
+      const stored = this.getByHash(sha256, metadata.sessionId);
       this.database.exec("COMMIT");
       return stored!;
     } catch (error) {
@@ -210,15 +213,36 @@ export class LocalArtifactStore {
   }
 
   async delete(id: string): Promise<boolean> {
+    const operation = this.storeQueue.then(() => this.deleteInternal(id));
+    this.storeQueue = operation.then(
+      () => undefined,
+      () => undefined,
+    );
+    return operation;
+  }
+
+  private async deleteInternal(id: string): Promise<boolean> {
+    this.assertOpen();
     const record = this.database
       .prepare("SELECT * FROM artifacts WHERE id=?")
       .get(id) as ArtifactRow | undefined;
     if (!record) return false;
     const fullPath = this.resolveWithinRoot(record.relative_path);
-    const info = await lstat(fullPath);
-    if (info.isSymbolicLink() || !info.isFile())
-      throw new Error("Artifact path is not a regular file.");
-    await unlink(fullPath);
+    const references = Number(
+      (
+        this.database
+          .prepare(
+            "SELECT COUNT(*) AS count FROM artifacts WHERE relative_path=? AND id<>?",
+          )
+          .get(record.relative_path, id) as { count: number }
+      ).count,
+    );
+    if (references === 0) {
+      const info = await lstat(fullPath);
+      if (info.isSymbolicLink() || !info.isFile())
+        throw new Error("Artifact path is not a regular file.");
+      await unlink(fullPath);
+    }
     this.database.prepare("DELETE FROM artifacts WHERE id=?").run(id);
     return true;
   }
@@ -278,9 +302,12 @@ export class LocalArtifactStore {
   }
 
   async diskUsageBytes(): Promise<number> {
-    let total = 0;
-    for (const artifact of this.list()) total += artifact.byteLength;
-    return total;
+    const row = this.database
+      .prepare(
+        "SELECT COALESCE(SUM(byte_length),0) AS bytes FROM (SELECT MAX(byte_length) AS byte_length FROM artifacts GROUP BY sha256)",
+      )
+      .get() as { bytes: number };
+    return Number(row.bytes);
   }
 
   close(): void {
@@ -289,13 +316,87 @@ export class LocalArtifactStore {
       this.database.close();
     }
   }
-  private getByHash(hash: string): StoredArtifact | undefined {
+  private getByHash(
+    hash: string,
+    sessionId?: string,
+  ): StoredArtifact | undefined {
     const row = this.database
-      .prepare("SELECT * FROM artifacts WHERE sha256=?")
-      .get(hash) as ArtifactRow | undefined;
+      .prepare(
+        sessionId
+          ? "SELECT * FROM artifacts WHERE sha256=? AND session_id=?"
+          : "SELECT * FROM artifacts WHERE sha256=? ORDER BY created_at LIMIT 1",
+      )
+      .get(...(sessionId ? [hash, sessionId] : [hash])) as
+      ArtifactRow | undefined;
     return row
       ? toArtifact(row, this.resolveWithinRoot(row.relative_path))
       : undefined;
+  }
+  private addSessionReference(
+    sharedObject: StoredArtifact,
+    metadata: ArtifactMetadata,
+  ): StoredArtifact {
+    const artifact: StoredArtifact = {
+      id: randomUUID(),
+      sha256: sharedObject.sha256,
+      byteLength: sharedObject.byteLength,
+      ...metadata,
+      localPath: sharedObject.localPath,
+      createdAt: new Date().toISOString(),
+    };
+    this.database
+      .prepare(
+        "INSERT INTO artifacts(id,sha256,byte_length,mime_type,session_id,captured_at,source,retention_until,relative_path,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
+      )
+      .run(
+        artifact.id,
+        artifact.sha256,
+        artifact.byteLength,
+        artifact.mimeType,
+        artifact.sessionId,
+        artifact.capturedAt,
+        artifact.source,
+        artifact.retentionUntil ?? null,
+        this.relativeArtifactPath(artifact.localPath),
+        artifact.createdAt,
+      );
+    return artifact;
+  }
+  private relativeArtifactPath(path: string): string {
+    const rel = relative(this.rootPath, path);
+    if (!rel || rel.startsWith(`..${sep}`) || rel === ".." || isAbsolute(rel))
+      throw new Error("Artifact path escaped its storage root.");
+    return rel;
+  }
+  private migrateContentAddressedArtifacts(): void {
+    const indexes = this.database
+      .prepare("PRAGMA index_list('artifacts')")
+      .all() as { name: string; unique: number }[];
+    const uniqueIndexes = indexes
+      .filter((index) => index.unique)
+      .map((index) =>
+        (
+          this.database
+            .prepare(`PRAGMA index_info('${index.name.replaceAll("'", "''")}')`)
+            .all() as { name: string | null }[]
+        ).map((column) => column.name),
+      );
+    const hasOldGlobalUniqueness = uniqueIndexes.some(
+      (columns) =>
+        columns.length === 1 &&
+        (columns[0] === "sha256" || columns[0] === "relative_path"),
+    );
+    if (!hasOldGlobalUniqueness) return;
+    this.database.exec("BEGIN IMMEDIATE");
+    try {
+      this.database.exec(
+        "CREATE TABLE artifacts_m6(id TEXT PRIMARY KEY,sha256 TEXT NOT NULL,byte_length INTEGER NOT NULL,mime_type TEXT NOT NULL,session_id TEXT NOT NULL,captured_at TEXT NOT NULL,source TEXT NOT NULL,retention_until TEXT,relative_path TEXT NOT NULL,created_at TEXT NOT NULL,UNIQUE(session_id,sha256)); INSERT INTO artifacts_m6 SELECT id,sha256,byte_length,mime_type,session_id,captured_at,source,retention_until,relative_path,created_at FROM artifacts; DROP TABLE artifacts; ALTER TABLE artifacts_m6 RENAME TO artifacts;",
+      );
+      this.database.exec("COMMIT");
+    } catch (error) {
+      this.database.exec("ROLLBACK");
+      throw error;
+    }
   }
   private resolveWithinRoot(path: string): string {
     if (isAbsolute(path)) throw new Error("Artifact path must be relative.");

@@ -215,6 +215,25 @@ export class RepositoryDatabase {
     )?.id;
   }
 
+  hasSnapshotFile(
+    repositoryIdentifier: string,
+    snapshotId: string,
+    relativePath: string,
+  ): boolean {
+    return Boolean(
+      this.db
+        .prepare(
+          "SELECT 1 FROM snapshots s JOIN repositories r ON r.id=s.repository_id JOIN snapshot_files sf ON sf.snapshot_id=s.id WHERE (r.id=? OR r.external_id=?) AND s.id=? AND sf.relative_path=? LIMIT 1",
+        )
+        .get(
+          repositoryIdentifier,
+          repositoryIdentifier,
+          snapshotId,
+          relativePath,
+        ),
+    );
+  }
+
   getSnapshotByHash(
     repositoryId: string,
     workingTreeHash: string,

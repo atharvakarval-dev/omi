@@ -1,5 +1,9 @@
 import type { SessionTimelineEvent } from "@omi/contracts";
-import type { OCRJob, VisualEvidence } from "@omi/contracts";
+import type {
+  OCRJob,
+  VisualEvidence,
+  VisualRepositoryMatch,
+} from "@omi/contracts";
 import type { AutomaticScreenCaptureStatus } from "@omi/capture-sdk";
 
 interface DesktopAgentConnection {
@@ -61,6 +65,7 @@ interface OmiDesktopBridge {
   }>;
   retryOcr(jobId: string): Promise<unknown>;
   cancelOcr(jobId: string): Promise<unknown>;
+  openVisualMatch(match: VisualRepositoryMatch): Promise<boolean>;
   getDiskUsage(): Promise<{ bytes: number; root: string }>;
   requestAudioConsent(source: "microphone" | "system_audio"): Promise<boolean>;
   setAudioActive(active: boolean): Promise<boolean>;

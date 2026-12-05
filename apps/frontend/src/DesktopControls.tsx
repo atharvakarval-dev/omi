@@ -813,6 +813,22 @@ export function DesktopControls() {
                           <small>
                             {`Snapshot ${match.snapshotId.slice(0, 8)} · ${Math.round(match.retrievalScore * 100)} retrieval score · inferred from OCR text`}
                           </small>
+                          <button
+                            className="button"
+                            onClick={() =>
+                              void desktop
+                                .openVisualMatch(match)
+                                .catch((error: unknown) =>
+                                  setError(
+                                    error instanceof Error
+                                      ? error.message
+                                      : "The indexed source file could not be opened.",
+                                  ),
+                                )
+                            }
+                          >
+                            Open indexed file
+                          </button>
                         </li>
                       ))}
                     </ul>

@@ -1,4 +1,6 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -32,6 +34,80 @@ describe("local artifact store", () => {
     });
     expect(artifact.localPath).toContain(artifact.sha256);
     expect(Buffer.from(await store.read(artifact.id))).toEqual(image);
+    expect(await store.diskUsageBytes()).toBe(image.byteLength);
+  });
+
+  it("keeps deduplicated image references scoped to each session", async () => {
+    directory = await mkdtemp(join(tmpdir(), "omi-artifact-sessions-"));
+    store = new LocalArtifactStore(directory);
+    const image = Buffer.alloc(24);
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).copy(image);
+    image.write("IHDR", 12, "ascii");
+    image.writeUInt32BE(1, 16);
+    image.writeUInt32BE(1, 20);
+    const capturedAt = new Date().toISOString();
+    const first = await store.store(image, {
+      sessionId: "session-first",
+      capturedAt,
+      mimeType: "image/png",
+      source: "screen",
+    });
+    const second = await store.store(image, {
+      sessionId: "session-second",
+      capturedAt,
+      mimeType: "image/png",
+      source: "screen",
+    });
+
+    expect(first.id).not.toBe(second.id);
+    expect(first.sessionId).toBe("session-first");
+    expect(second.sessionId).toBe("session-second");
+    expect(first.localPath).toBe(second.localPath);
+    expect(await store.diskUsageBytes()).toBe(image.byteLength);
+    await store.delete(first.id);
+    expect(store.get(second.id)?.sessionId).toBe("session-second");
+    expect(Buffer.from(await store.read(second.id))).toEqual(image);
+  });
+
+  it("migrates the previous global-deduplication artifact schema", async () => {
+    directory = await mkdtemp(join(tmpdir(), "omi-artifact-migration-"));
+    const databasePath = join(directory, "artifacts.sqlite");
+    const image = Buffer.from([255, 216, 255, 9]);
+    const sha256 = createHash("sha256").update(image).digest("hex");
+    const relativePath = `${sha256.slice(0, 2)}\\${sha256}.jpg`;
+    const legacyDb = new DatabaseSync(databasePath);
+    legacyDb.exec(
+      "CREATE TABLE artifacts(id TEXT PRIMARY KEY,sha256 TEXT NOT NULL UNIQUE,byte_length INTEGER NOT NULL,mime_type TEXT NOT NULL,session_id TEXT NOT NULL,captured_at TEXT NOT NULL,source TEXT NOT NULL,retention_until TEXT,relative_path TEXT NOT NULL UNIQUE,created_at TEXT NOT NULL)",
+    );
+    legacyDb
+      .prepare("INSERT INTO artifacts VALUES(?,?,?,?,?,?,?,?,?,?)")
+      .run(
+        "ae94f9f8-7975-4f27-8e28-07d66f39e7ad",
+        sha256,
+        image.byteLength,
+        "image/jpeg",
+        "session-old",
+        new Date().toISOString(),
+        "screen",
+        null,
+        relativePath,
+        new Date().toISOString(),
+      );
+    legacyDb.close();
+    const fullPath = join(directory, "objects", relativePath);
+    await mkdir(join(fullPath, ".."), { recursive: true });
+    await writeFile(fullPath, image);
+    store = new LocalArtifactStore(directory, databasePath);
+
+    const migrated = store.get("ae94f9f8-7975-4f27-8e28-07d66f39e7ad");
+    expect(migrated?.sessionId).toBe("session-old");
+    const secondSession = await store.store(image, {
+      sessionId: "session-new",
+      capturedAt: new Date().toISOString(),
+      mimeType: "image/jpeg",
+      source: "screen",
+    });
+    expect(secondSession.sessionId).toBe("session-new");
     expect(await store.diskUsageBytes()).toBe(image.byteLength);
   });
 

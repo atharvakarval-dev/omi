@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { realpath, stat } from "node:fs/promises";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 import type { VisualRepositoryMatch } from "@omi/contracts";
 import { ContextEngine } from "@omi/context-engine";
 import type { RepositoryDatabase } from "@omi/repository-engine";
@@ -82,6 +84,47 @@ export async function mapVisualTextToRepositories(
       relationship: "inferred" as const,
       evidence: `OCR labels ${[...match.evidence].slice(0, 5).join(", ")} retrieved this file or symbol in the local repository index. A text match does not prove that the source rendered the captured screen.`,
     }));
+}
+
+/** Resolve only a source path present in the requested indexed snapshot. */
+export async function resolveSnapshotFile(
+  database: RepositoryDatabase,
+  input: {
+    repositoryId: string;
+    snapshotId: string;
+    relativePath: string;
+  },
+): Promise<string> {
+  if (
+    input.relativePath.length > 2048 ||
+    isAbsolute(input.relativePath) ||
+    input.relativePath.split(/[\\/]/).some((part) => part === "..")
+  )
+    throw new Error("The indexed source path is invalid.");
+  const repository = database.getRepository(input.repositoryId);
+  if (
+    !repository ||
+    !database.hasSnapshotFile(
+      input.repositoryId,
+      input.snapshotId,
+      input.relativePath,
+    )
+  )
+    throw new Error("The file is not part of that repository snapshot.");
+  const root = await realpath(repository.rootPath);
+  const target = resolve(root, input.relativePath);
+  assertWithin(root, target);
+  const actual = await realpath(target);
+  assertWithin(root, actual);
+  if (!(await stat(actual)).isFile())
+    throw new Error("The indexed source file is no longer available.");
+  return actual;
+}
+
+function assertWithin(root: string, target: string): void {
+  const rel = relative(root, target);
+  if (!rel || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel))
+    throw new Error("The indexed source path escaped its repository.");
 }
 
 function makeQueries(text: string): string[] {

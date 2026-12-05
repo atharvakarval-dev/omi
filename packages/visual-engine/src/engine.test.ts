@@ -109,4 +109,54 @@ describe("durable visual OCR queue", () => {
     await scheduler.dispose();
     db.close();
   });
+
+  it("defers on low memory and recovers interrupted jobs after restart", async () => {
+    const db = new DatabaseSync(":memory:");
+    let availableMemory = 0;
+    const firstScheduler = new ResourceScheduler({
+      availableMemory: () => availableMemory,
+    });
+    const provider = {
+      id: "mock-ocr",
+      health: async () => ({ available: true, detail: "Mock OCR ready" }),
+      recognize: async () => ({
+        text: "Client Management Add Client",
+        regions: [],
+        language: "eng",
+      }),
+    };
+    const firstEngine = new VisualEngine(
+      db,
+      firstScheduler,
+      provider,
+      () => "screenshot.png",
+    );
+    const job = await firstEngine.submit(makeEvidence(90));
+    await vi.waitFor(() =>
+      expect(firstEngine.getJob(job.id)?.status).toBe("deferred"),
+    );
+    await firstEngine.close();
+    await firstScheduler.dispose();
+
+    db.prepare("UPDATE ocr_jobs SET status='running' WHERE id=?").run(job.id);
+    availableMemory = 8 * 1024 ** 3;
+    const recoveredScheduler = new ResourceScheduler({
+      availableMemory: () => availableMemory,
+    });
+    const recoveredEngine = new VisualEngine(
+      db,
+      recoveredScheduler,
+      provider,
+      () => "screenshot.png",
+    );
+    await vi.waitFor(() =>
+      expect(recoveredEngine.getJob(job.id)?.status).toBe("completed"),
+    );
+    expect(recoveredEngine.result(evidenceId)?.extractedText).toContain(
+      "Client Management",
+    );
+    await recoveredEngine.close();
+    await recoveredScheduler.dispose();
+    db.close();
+  });
 });

@@ -16,6 +16,7 @@ import {
 } from "@omi/contracts";
 import { retrieveTemporalEvidence } from "@omi/context-engine";
 import { createIntelligenceRuntime } from "./intelligence";
+import { resolveSnapshotFile } from "./visual-mapping";
 
 const MAX_BODY_BYTES = 64 * 1024;
 const DEFAULT_ORIGINS = ["http://127.0.0.1:5173", "http://localhost:5173"];
@@ -209,6 +210,42 @@ export async function startLocalAgentServer(
           job ?? { error: "OCR job not found." },
         );
       } else respond(response, 405, { error: "Method not allowed." });
+      return;
+    }
+    if (
+      url.pathname === "/api/v1/repositories/open-file" &&
+      request.method === "POST"
+    ) {
+      const body = await readJson(request);
+      if (
+        !body ||
+        typeof body !== "object" ||
+        typeof (body as Record<string, unknown>).repositoryId !== "string" ||
+        typeof (body as Record<string, unknown>).snapshotId !== "string" ||
+        typeof (body as Record<string, unknown>).relativePath !== "string"
+      ) {
+        respond(response, 400, { error: "Invalid indexed file reference." });
+        return;
+      }
+      const input = body as {
+        repositoryId: string;
+        snapshotId: string;
+        relativePath: string;
+      };
+      try {
+        const path = await resolveSnapshotFile(
+          runtime.repositories.getDatabase(),
+          input,
+        );
+        respond(response, 200, { path });
+      } catch (error) {
+        respond(response, 404, {
+          error:
+            error instanceof Error
+              ? error.message.slice(0, 500)
+              : "Indexed file is unavailable.",
+        });
+      }
       return;
     }
     if (url.pathname === "/api/v1/repositories" && request.method === "GET") {

@@ -23,6 +23,7 @@ import {
   AudioChunkSchema,
   AudioTrackSchema,
   VisualEvidenceSchema,
+  VisualRepositoryMatchSchema,
   type ScreenCaptureEvent,
   type VisualEvidence,
   type SessionTimelineEvent,
@@ -790,6 +791,27 @@ function registerHandlers(dataDirectory: string): void {
       throw new Error("Invalid OCR job ID.");
     return agentRequest(`/api/v1/visual/jobs/${id}/cancel`, "POST", {});
   });
+  ipcMain.handle(
+    "desktop:open-visual-match",
+    async (_event, value: unknown) => {
+      const parsed = VisualRepositoryMatchSchema.safeParse(value);
+      if (!parsed.success) throw new Error("Invalid indexed source reference.");
+      const result = (await agentRequest(
+        "/api/v1/repositories/open-file",
+        "POST",
+        {
+          repositoryId: parsed.data.repositoryId,
+          snapshotId: parsed.data.snapshotId,
+          relativePath: parsed.data.relativePath,
+        },
+      )) as { path?: unknown };
+      if (typeof result.path !== "string")
+        throw new Error("The indexed source file is unavailable.");
+      const error = await shell.openPath(result.path);
+      if (error) throw new Error(error);
+      return true;
+    },
+  );
   ipcMain.handle(
     "desktop:session-delete",
     async (_event, sessionId: unknown) => {

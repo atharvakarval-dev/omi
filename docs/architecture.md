@@ -18,6 +18,8 @@ Cross-process messages include a schema version and stable event ID. Additive ch
 
 Repository indexing is local-first. Cloud inference receives only selected, redacted evidence after explicit configuration. Tenant ownership is derived from authentication. Media uses signed object-storage uploads; large binaries never go through queues.
 
+The desktop artifact store keeps content-addressed media bytes once while keeping a separate artifact reference per session. Retention, deletion, and session validation apply to those session-scoped references, so a repeated screenshot in another session cannot inherit the first session's identity or retention policy.
+
 ## Delivery guarantees
 
 The event ledger and outbox use one database transaction. The dispatcher uses leases and stable job IDs, so dispatch is at-least-once and consumers must be idempotent. Liveness stays independent of dependencies; readiness reports database and queue health separately.

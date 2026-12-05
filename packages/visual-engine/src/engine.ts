@@ -287,6 +287,7 @@ export class VisualEngine {
           return;
         }
         const output = scheduled.value;
+        if (controller.signal.aborted || this.closing) return;
         const result: OCRResult = {
           schemaVersion: "1.0",
           id: randomUUID(),
