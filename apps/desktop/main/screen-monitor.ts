@@ -65,6 +65,8 @@ export class ScreenMonitor {
   private candidatesInSession = 0;
   private timer?: ReturnType<typeof setTimeout>;
   private busy = false;
+  private starting = false;
+  private generation = 0;
   private state: AutomaticScreenCaptureStatus["state"] = "idle";
   private message?: string;
 
@@ -75,18 +77,28 @@ export class ScreenMonitor {
     configuration: AutomaticScreenCaptureConfiguration,
   ): Promise<AutomaticScreenCaptureStatus> {
     validateConfiguration(configuration);
-    if (this.state === "monitoring" || this.state === "paused")
+    if (this.starting || this.state !== "idle")
       await this.stopAndWait(this.session?.id);
+    const generation = ++this.generation;
     this.session = session;
     this.configuration = configuration;
+    this.starting = true;
     this.candidatesInSession = 0;
     this.lastCandidateAt = 0;
     this.message = undefined;
-    const frame = await this.options.readSource(
-      configuration.sourceId,
-      sourceKind(configuration.sourceId),
-      { width: 160, height: 100 },
-    );
+    let frame: ScreenFrame | undefined;
+    try {
+      frame = await this.options.readSource(
+        configuration.sourceId,
+        sourceKind(configuration.sourceId),
+        { width: 160, height: 100 },
+      );
+    } catch (error) {
+      if (generation === this.generation) this.starting = false;
+      throw error;
+    }
+    if (generation !== this.generation) return this.status();
+    this.starting = false;
     if (!frame || frame.image.isEmpty())
       throw new Error("The selected screen or window is no longer available.");
     this.source = frame;
@@ -130,8 +142,12 @@ export class ScreenMonitor {
   }
 
   stop(sessionId?: string): AutomaticScreenCaptureStatus {
-    if (sessionId && this.session?.id !== sessionId)
+    const captureIsActive =
+      this.starting || this.state === "monitoring" || this.state === "paused";
+    if (sessionId && captureIsActive && this.session?.id !== sessionId)
       throw new Error("The screen monitor belongs to another session.");
+    this.generation++;
+    this.starting = false;
     if (this.timer) clearTimeout(this.timer);
     this.timer = undefined;
     if (this.state === "monitoring" || this.state === "paused")

@@ -108,4 +108,66 @@ describe("ScreenMonitor", () => {
     );
     expect(readSource).toHaveBeenCalledTimes(2);
   });
+
+  it("allows an idle monitor from a previous session to be stopped again", async () => {
+    const monitor = new ScreenMonitor({
+      readSource: vi
+        .fn()
+        .mockResolvedValue(frame("screen:primary", "Display 1", pixels(10))),
+      activeIdeFile: () => undefined,
+      recordEvent: () => undefined,
+      persistCandidate: async () => undefined,
+    });
+    await monitor.start(
+      { id: "session-1", startedAt: new Date().toISOString() },
+      configuration(),
+    );
+    await monitor.stopAndWait("session-1");
+
+    await expect(monitor.stopAndWait("session-2")).resolves.toMatchObject({
+      state: "idle",
+    });
+  });
+
+  it("still rejects stopping an active monitor from another session", async () => {
+    const monitor = new ScreenMonitor({
+      readSource: vi
+        .fn()
+        .mockResolvedValue(frame("screen:primary", "Display 1", pixels(10))),
+      activeIdeFile: () => undefined,
+      recordEvent: () => undefined,
+      persistCandidate: async () => undefined,
+    });
+    await monitor.start(
+      { id: "session-1", startedAt: new Date().toISOString() },
+      configuration(),
+    );
+
+    expect(() => monitor.stop("session-2")).toThrow(
+      "The screen monitor belongs to another session.",
+    );
+    await monitor.stopAndWait("session-1");
+  });
+
+  it("does not resume monitoring when its pending start is stopped", async () => {
+    let resolveFrame: (value: ScreenFrame) => void = () => undefined;
+    const readSource = vi.fn(
+      () => new Promise<ScreenFrame>((resolve) => (resolveFrame = resolve)),
+    );
+    const monitor = new ScreenMonitor({
+      readSource,
+      activeIdeFile: () => undefined,
+      recordEvent: () => undefined,
+      persistCandidate: async () => undefined,
+    });
+    const starting = monitor.start(
+      { id: "session-1", startedAt: new Date().toISOString() },
+      configuration(),
+    );
+    await monitor.stopAndWait("session-1");
+    resolveFrame(frame("screen:primary", "Display 1", pixels(10)));
+
+    await expect(starting).resolves.toMatchObject({ state: "idle" });
+    expect(monitor.status().state).toBe("idle");
+  });
 });

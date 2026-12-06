@@ -392,8 +392,8 @@ function registerHandlers(dataDirectory: string): void {
     sessions.start(typeof title === "string" ? title : ""),
   );
   ipcMain.handle("desktop:session-stop", async () => {
-    const active = sessions.active();
-    if (active) await screenMonitor.stopAndWait(active.id);
+    // Session teardown must stop any lingering monitor, even if it retained a stale session ID.
+    await screenMonitor.stopAndWait();
     return sessions.stop() ?? null;
   });
   ipcMain.handle("desktop:audio-consent", async (_event, source: unknown) => {
@@ -919,9 +919,14 @@ function registerHandlers(dataDirectory: string): void {
       throw new Error("Invalid OCR job ID.");
     return agentRequest(`/api/v1/visual/jobs/${id}/cancel`, "POST", {});
   });
-  ipcMain.handle("desktop:local-repositories", async () =>
-    agentRequest("/api/v1/repositories"),
-  );
+  ipcMain.handle("desktop:local-repositories", async () => {
+    const result = (await agentRequest("/api/v1/repositories")) as {
+      repositories?: unknown;
+    };
+    if (!Array.isArray(result.repositories))
+      throw new Error("The local agent returned an invalid repository list.");
+    return result.repositories;
+  });
   ipcMain.handle("desktop:add-repository", async () => {
     const selection = await dialog.showOpenDialog(windowRef!, {
       title: "Choose a project folder to connect",
