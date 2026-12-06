@@ -7,7 +7,7 @@ import {
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { lstat, mkdir, readFile, writeFile } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
+import { dirname, isAbsolute, resolve } from "node:path";
 import { defaultRepositoryDatabasePath } from "@omi/repository-engine";
 import {
   DiscussionAnalysisRequestSchema,
@@ -521,9 +521,79 @@ export async function startLocalAgentServer(
       return;
     }
     if (url.pathname === "/api/v1/repositories" && request.method === "GET") {
-      respond(response, 200, {
-        repositories: runtime.repositories.getDatabase().listRepositories(),
+      const database = runtime.repositories.getDatabase();
+      const repositories = database.listRepositories().map((repository) => {
+        const internalId = database.getInternalRepositoryId(
+          repository.repositoryId,
+        );
+        const snapshot = internalId
+          ? database.getLatestSnapshot(internalId)
+          : undefined;
+        return {
+          ...repository,
+          ...(snapshot
+            ? {
+                snapshotId: snapshot.id,
+                indexedAt: snapshot.indexedAt,
+                stats: snapshot.stats,
+              }
+            : {}),
+        };
       });
+      respond(response, 200, {
+        repositories,
+      });
+      return;
+    }
+    if (
+      url.pathname === "/api/v1/repositories/index" &&
+      request.method === "POST"
+    ) {
+      const body = await readJson(request);
+      const rootPath =
+        body && typeof body === "object"
+          ? (body as Record<string, unknown>).rootPath
+          : undefined;
+      if (
+        typeof rootPath !== "string" ||
+        rootPath.length > 4096 ||
+        !isAbsolute(rootPath)
+      ) {
+        respond(response, 400, {
+          error: "Choose a valid absolute project folder.",
+        });
+        return;
+      }
+      try {
+        const registered =
+          await runtime.repositories.registerRepository(rootPath);
+        const result = await runtime.repositories.indexRepository(
+          registered.repositoryId,
+        );
+        const repository = runtime.repositories
+          .getDatabase()
+          .getRepository(registered.repositoryId);
+        if (!repository)
+          throw new Error(
+            "The local repository record could not be loaded after indexing.",
+          );
+        respond(response, 200, {
+          repositoryId: repository.repositoryId,
+          name: repository.name,
+          rootPath: repository.rootPath,
+          snapshotId: result.snapshotId,
+          indexedAt: result.indexedAt,
+          frameworks: result.frameworks,
+          stats: result.stats,
+        });
+      } catch (error) {
+        respond(response, 400, {
+          error:
+            error instanceof Error
+              ? error.message.slice(0, 500)
+              : "Could not index this folder.",
+        });
+      }
       return;
     }
     if (

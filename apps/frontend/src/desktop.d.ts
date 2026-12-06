@@ -6,6 +6,7 @@ import type {
   VisualRepositoryMatch,
 } from "@omi/contracts";
 import type { AutomaticScreenCaptureStatus } from "@omi/capture-sdk";
+import type { LocalRepository } from "./api";
 
 interface DesktopAgentConnection {
   readonly url: string;
@@ -24,6 +25,8 @@ interface DesktopCaptureSource {
   readonly kind: "screen" | "window";
 }
 interface OmiDesktopBridge {
+  getLocalRepositories(): Promise<LocalRepository[]>;
+  addRepository(): Promise<LocalRepository | null>;
   getStatus(): Promise<{
     agent: { state: string };
     session: DesktopSessionInfo | null;

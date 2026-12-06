@@ -29,6 +29,17 @@ export interface LocalRepository {
   repositoryId: string;
   name: string;
   frameworks: readonly string[];
+  rootPath: string;
+  snapshotId?: string;
+  indexedAt?: string;
+  stats?: {
+    fileCount: number;
+    symbolCount: number;
+    dependencyCount: number;
+    endpointCount: number;
+    apiCallCount: number;
+    excludedFileCount?: number;
+  };
 }
 export interface LocalAgentModels {
   provider: { available: boolean; detail?: string; providerId: string };

@@ -24,6 +24,7 @@ import {
   saveInstallationToken,
   stopMeeting,
   type Meeting,
+  type LocalRepository,
   type Repository,
 } from "./api";
 
@@ -44,6 +45,11 @@ export function App() {
   const [tokenDraft, setTokenDraft] = useState(token);
   const [meetings, setMeetings] = useState<Meeting[]>([]);
   const [repositories, setRepositories] = useState<Repository[]>([]);
+  const [localRepositories, setLocalRepositories] = useState<LocalRepository[]>(
+    [],
+  );
+  const [repositoryBusy, setRepositoryBusy] = useState(false);
+  const [repositoryMessage, setRepositoryMessage] = useState<string>();
   const [title, setTitle] = useState("");
   const [busy, setBusy] = useState(false);
   const [startDesktopSession, setStartDesktopSession] = useState<
@@ -83,7 +89,21 @@ export function App() {
     }
   };
   const refreshWorkspace = async () => {
-    if (desktopMode) return;
+    if (desktopMode) {
+      try {
+        setLocalRepositories(
+          (await window.omiDesktop?.getLocalRepositories()) ?? [],
+        );
+        setError(undefined);
+      } catch (err) {
+        setError(
+          err instanceof Error
+            ? err.message
+            : "Could not load local project folders.",
+        );
+      }
+      return;
+    }
     if (!token) {
       setMeetings([]);
       setRepositories([]);
@@ -101,6 +121,29 @@ export function App() {
       setError(
         err instanceof Error ? err.message : "Unable to load workspace data.",
       );
+    }
+  };
+  const addLocalRepository = async () => {
+    if (!window.omiDesktop || repositoryBusy) return;
+    setRepositoryBusy(true);
+    setRepositoryMessage(undefined);
+    setError(undefined);
+    try {
+      const repository = await window.omiDesktop.addRepository();
+      if (!repository) return;
+      setRepositoryMessage(
+        repository.name +
+          " indexed · " +
+          (repository.stats?.fileCount ?? 0) +
+          " files · code stays on this device.",
+      );
+      setLocalRepositories(await window.omiDesktop.getLocalRepositories());
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Could not connect this folder.",
+      );
+    } finally {
+      setRepositoryBusy(false);
     }
   };
 
@@ -542,51 +585,90 @@ export function App() {
 
           {activeNav === "Repositories" && (
             <section className="page">
-              <div className="pageHeader">
+              <div className="pageHeader repositoryPageHeader">
                 <div>
                   <span className="kicker">LOCAL INDEXING</span>
                   <h1>Repositories</h1>
                   <p>
-                    Build a local path and hash inventory, then register
-                    repository metadata with this workspace.
+                    {desktopMode
+                      ? "Choose a project folder. Omi indexes supported source files on this device."
+                      : "Build a local path and hash inventory, then register repository metadata with this workspace."}
                   </p>
                 </div>
+                {desktopMode && (
+                  <button
+                    className="button primary"
+                    onClick={() => void addLocalRepository()}
+                    disabled={repositoryBusy}
+                  >
+                    {repositoryBusy ? "Indexing folder…" : "Add project folder"}
+                  </button>
+                )}
               </div>
-              {!token && (
+              {!token && !desktopMode && (
                 <ConnectCard
                   tokenDraft={tokenDraft}
                   setTokenDraft={setTokenDraft}
                   connect={connect}
                 />
               )}
-              <article className="panel guidePanel">
-                <div className="panelHeader">
-                  <div>
-                    <span className="kicker">CONNECT A LOCAL CODEBASE</span>
-                    <h2>Use the local agent or VS Code</h2>
+              {!desktopMode && (
+                <article className="panel guidePanel">
+                  <div className="panelHeader">
+                    <div>
+                      <span className="kicker">CONNECT A LOCAL CODEBASE</span>
+                      <h2>Use the local agent or VS Code</h2>
+                    </div>
+                    <span className="stageTag">Source stays local</span>
                   </div>
-                  <span className="stageTag">Source stays local</span>
+                  <ol>
+                    <li>Open the repository in VS Code.</li>
+                    <li>
+                      Run Omi: Configure Connection and enter the one-time
+                      installation token.
+                    </li>
+                    <li>Run Omi: Index and Connect Repository.</li>
+                  </ol>
+                  <p>
+                    The local index records relative paths, hashes, and sizes in
+                    the repository .omi folder. File contents are not sent to
+                    Omi.
+                  </p>
+                </article>
+              )}
+              {desktopMode && (
+                <article className="panel guidePanel localFolderGuide">
+                  <div className="panelHeader">
+                    <div>
+                      <span className="kicker">HOW IT WORKS</span>
+                      <h2>Pick the folder you work in</h2>
+                    </div>
+                    <span className="stageTag">Local only</span>
+                  </div>
+                  <p>
+                    Choose your repository root, such as the folder containing
+                    package.json, pyproject.toml, or .git. Omi skips
+                    dependencies, generated files, secrets and unsupported
+                    files. You can add more than one project folder.
+                  </p>
+                </article>
+              )}
+              {repositoryMessage && desktopMode && (
+                <div className="notice pageNotice" role="status">
+                  {repositoryMessage}
                 </div>
-                <ol>
-                  <li>Open the repository in VS Code.</li>
-                  <li>
-                    Run Omi: Configure Connection and enter the one-time
-                    installation token.
-                  </li>
-                  <li>Run Omi: Index and Connect Repository.</li>
-                </ol>
-                <p>
-                  The local index records relative paths, hashes, and sizes in
-                  the repository .omi folder. File contents are not sent to Omi.
-                </p>
-              </article>
+              )}
               <article className="panel listPanel">
                 <div className="panelHeader">
                   <div>
                     <span className="kicker">CONNECTED</span>
                     <h2>
-                      {repositories.length}{" "}
-                      {repositories.length === 1
+                      {desktopMode
+                        ? localRepositories.length
+                        : repositories.length}{" "}
+                      {(desktopMode
+                        ? localRepositories.length
+                        : repositories.length) === 1
                         ? "repository"
                         : "repositories"}
                     </h2>
@@ -598,19 +680,45 @@ export function App() {
                     Refresh
                   </button>
                 </div>
-                <DataList empty="Connect a repository from VS Code to see it here.">
-                  {repositories.map((repo) => (
-                    <div className="dataRow" key={repo.id}>
-                      <span className="repoGlyph">R</span>
-                      <div>
-                        <strong>{repo.name}</strong>
-                        <span>
-                          {repo.defaultBranch || "Branch not detected"}
-                          {repo.remoteUrl ? "  " + repo.remoteUrl : ""}
-                        </span>
-                      </div>
-                    </div>
-                  ))}
+                <DataList
+                  empty={
+                    desktopMode
+                      ? "No folders connected yet. Choose your project folder to get started."
+                      : "Connect a repository from VS Code to see it here."
+                  }
+                >
+                  {desktopMode
+                    ? localRepositories.map((repo) => (
+                        <div
+                          className="dataRow localRepositoryRow"
+                          key={repo.repositoryId}
+                        >
+                          <span className="repoGlyph">R</span>
+                          <div>
+                            <strong>{repo.name}</strong>
+                            <span title={repo.rootPath}>{repo.rootPath}</span>
+                            <span>
+                              {repo.stats?.fileCount ?? 0} files ·{" "}
+                              {repo.stats?.symbolCount ?? 0} symbols
+                              {repo.frameworks.length
+                                ? " · " + repo.frameworks.join(", ")
+                                : ""}
+                            </span>
+                          </div>
+                        </div>
+                      ))
+                    : repositories.map((repo) => (
+                        <div className="dataRow" key={repo.id}>
+                          <span className="repoGlyph">R</span>
+                          <div>
+                            <strong>{repo.name}</strong>
+                            <span>
+                              {repo.defaultBranch || "Branch not detected"}
+                              {repo.remoteUrl ? "  " + repo.remoteUrl : ""}
+                            </span>
+                          </div>
+                        </div>
+                      ))}
                 </DataList>
               </article>
             </section>

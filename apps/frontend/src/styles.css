@@ -1013,6 +1013,20 @@ a:focus-visible {
 .pageHeader p {
   color: var(--color-mist);
 }
+.repositoryPageHeader {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 18px;
+}
+.localRepositoryRow > div {
+  min-width: 0;
+}
+.localRepositoryRow > div span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .button {
   min-height: 36px;
   border: 1px solid var(--color-smoke);

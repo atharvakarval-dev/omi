@@ -9,6 +9,8 @@ import type {
 } from "@omi/capture-sdk";
 
 const desktopApi = {
+  getLocalRepositories: () => ipcRenderer.invoke("desktop:local-repositories"),
+  addRepository: () => ipcRenderer.invoke("desktop:add-repository"),
   getStatus: () => ipcRenderer.invoke("desktop:status"),
   getAgentConnection: () => ipcRenderer.invoke("desktop:agent-connection"),
   startSession: (title: string) =>

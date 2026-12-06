@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -97,4 +97,65 @@ it("accepts ordered, schema-validated local session events", async () => {
       })
     ).status,
   ).toBe(409);
+});
+
+it("indexes a user-selected local folder and returns it in repository status", async () => {
+  root = await mkdtemp(join(tmpdir(), "omi-local-repository-"));
+  const projectRoot = join(root, "sample-app");
+  await mkdir(join(projectRoot, "src"), { recursive: true });
+  await writeFile(
+    join(projectRoot, "package.json"),
+    JSON.stringify({ name: "sample-app", dependencies: { react: "*" } }),
+  );
+  await writeFile(
+    join(projectRoot, "src", "App.tsx"),
+    "export function App() { return <main>hello</main>; }\n",
+  );
+  const databasePath = join(root, "agent.sqlite");
+  running = await startLocalAgentServer({
+    port: 0,
+    token: "repository-test-token-".repeat(3),
+    databasePath,
+  });
+  const base = `http://127.0.0.1:${running.port}`;
+  const headers = {
+    Authorization: "Bearer " + running.token,
+    "Content-Type": "application/json",
+  };
+
+  const indexed = await fetch(base + "/api/v1/repositories/index", {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ rootPath: projectRoot }),
+  });
+  expect(indexed.status).toBe(200);
+  const result = (await indexed.json()) as {
+    repositoryId: string;
+    rootPath: string;
+    snapshotId: string;
+    stats: { fileCount: number; symbolCount: number };
+  };
+  expect(result.rootPath).toBe(projectRoot);
+  expect(result.snapshotId).toBeTruthy();
+  expect(result.stats.fileCount).toBeGreaterThanOrEqual(1);
+  expect(result.stats.symbolCount).toBeGreaterThanOrEqual(1);
+
+  const listed = await fetch(base + "/api/v1/repositories", { headers });
+  expect(listed.status).toBe(200);
+  const repositories = (await listed.json()) as {
+    repositories: {
+      repositoryId: string;
+      rootPath: string;
+      snapshotId?: string;
+      stats?: { fileCount: number };
+    }[];
+  };
+  expect(repositories.repositories).toContainEqual(
+    expect.objectContaining({
+      repositoryId: result.repositoryId,
+      rootPath: projectRoot,
+      snapshotId: result.snapshotId,
+      stats: expect.objectContaining({ fileCount: result.stats.fileCount }),
+    }),
+  );
 });

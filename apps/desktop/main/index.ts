@@ -919,6 +919,25 @@ function registerHandlers(dataDirectory: string): void {
       throw new Error("Invalid OCR job ID.");
     return agentRequest(`/api/v1/visual/jobs/${id}/cancel`, "POST", {});
   });
+  ipcMain.handle("desktop:local-repositories", async () =>
+    agentRequest("/api/v1/repositories"),
+  );
+  ipcMain.handle("desktop:add-repository", async () => {
+    const selection = await dialog.showOpenDialog(windowRef!, {
+      title: "Choose a project folder to connect",
+      buttonLabel: "Index folder",
+      properties: ["openDirectory"],
+    });
+    if (selection.canceled || !selection.filePaths[0]) return null;
+    return agentRequest(
+      "/api/v1/repositories/index",
+      "POST",
+      {
+        rootPath: selection.filePaths[0],
+      },
+      10 * 60_000,
+    );
+  });
   ipcMain.handle(
     "desktop:open-visual-match",
     async (_event, value: unknown) => {
@@ -1253,6 +1272,7 @@ async function agentRequest(
   path: string,
   method = "GET",
   body?: unknown,
+  timeoutMs = 30_000,
 ): Promise<unknown> {
   const connection = await agent.start();
   const response = await fetch(new URL(path, connection.url), {
@@ -1262,7 +1282,7 @@ async function agentRequest(
       ...(body === undefined ? {} : { "Content-Type": "application/json" }),
     },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    signal: AbortSignal.timeout(30_000),
+    signal: AbortSignal.timeout(timeoutMs),
   });
   const result = (await response.json()) as { error?: string };
   if (!response.ok)
