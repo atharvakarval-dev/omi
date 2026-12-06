@@ -12,6 +12,7 @@ Omi is a local-first engineering memory product. This pnpm workspace separates t
 - packages/contracts: canonical versioned events, repository indexing, retrieval, and readiness schemas.
 - packages/repository-engine: local AST/framework analysis, dependency graph, and SQLite/FTS5 persistence.
 - packages/context-engine: snapshot-aware exact, symbol, endpoint, dependency, and lexical retrieval.
+- packages/context-fusion: local deterministic discussion segmentation, provenance-linked multimodal evidence, ambiguity and conflict candidates, and persistent engineering context packages.
 - packages/ai-providers: provider-neutral structured generation with local Ollama, llama.cpp, and mock adapters.
 - packages/model-runtime: hardware profiling, installed-model selection, and bounded inference scheduling.
 - packages/transcription-engine: durable local transcription jobs, whisper.cpp provider, and timestamped editable transcripts.
@@ -81,3 +82,11 @@ Repository indexing reports use the installation-authenticated `/api/v1/reposito
 - git diff --check
 
 See docs/architecture.md and docs/roadmap.md for system boundaries and the remaining product phases.
+
+# Multimodal context fusion
+
+`@omi/context-fusion` builds deterministic, local engineering context packages from a session's transcript and revisions, significant screenshots/OCR, IDE timeline events, and indexed repository evidence. Packages retain session-relative offsets, source references, confidence labels, and a source fingerprint. Proximity between a discussion and a screenshot or active file is marked as a candidate relationship; it is never treated as proof.
+
+In the desktop session view, use **Build context** after transcript evidence is available. Review and correct discussion text, inspect evidence and unresolved references, then explicitly choose **Analyze in Intelligence** for a discussion. Only that selected segment is submitted to the existing local Intelligence engine, bounded by the package token budget. No session-wide automatic model analysis or repository source upload is performed.
+
+Packages and jobs are persisted in the local SQLite database and removed when their session is deleted. Changes to source timelines, transcript revisions, or available artifacts make the package stale; rebuild it before analysis. Discussion text can be corrected, split at the editor cursor, or merged with an adjacent segment. Current limitations: segmentation is deterministic and heuristic, entity linking is limited to statically searchable file/symbol/endpoint names, conflict detection only flags simple lexical polarity candidates for human review, and older repository snapshots are only referenced when captured in session events or retrieval results. No quality benchmark is claimed yet; the package tests cover core provenance, edits, gaps, conflict candidates, staleness, and persistence.

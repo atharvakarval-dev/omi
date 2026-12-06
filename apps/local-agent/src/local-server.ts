@@ -5,11 +5,13 @@ import {
   type ServerResponse,
 } from "node:http";
 import { randomBytes, timingSafeEqual } from "node:crypto";
+import type { DatabaseSync } from "node:sqlite";
 import { lstat, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { defaultRepositoryDatabasePath } from "@omi/repository-engine";
 import {
   DiscussionAnalysisRequestSchema,
+  ContextFusionRequestSchema,
   SessionTimelineEventSchema,
   TranscriptionJobCreateSchema,
   VisualEvidenceSchema,
@@ -188,6 +190,276 @@ export async function startLocalAgentServer(
       );
       return;
     }
+    const fusionSession =
+      /^\/api\/v1\/sessions\/([0-9a-f-]{36})\/context-fusion$/i.exec(
+        url.pathname,
+      );
+    if (fusionSession && request.method === "GET") {
+      const input = loadFusionInput(localDb, runtime, fusionSession[1]!);
+      if (!input) {
+        respond(response, 404, { error: "Session was not found." });
+        return;
+      }
+      const fingerprint = runtime.fusion.fingerprint(input);
+      respond(
+        response,
+        200,
+        runtime.fusion.latest(fusionSession[1]!, fingerprint) ?? null,
+      );
+      return;
+    }
+    if (fusionSession && request.method === "POST") {
+      const parsed = ContextFusionRequestSchema.safeParse(
+        await readJson(request),
+      );
+      if (!parsed.success || parsed.data.sessionId !== fusionSession[1]) {
+        respond(response, 400, { error: "Invalid context fusion request." });
+        return;
+      }
+      const input = loadFusionInput(localDb, runtime, fusionSession[1]!);
+      if (!input) {
+        respond(response, 404, { error: "Session was not found." });
+        return;
+      }
+      const pkg = runtime.fusion.fuse({
+        ...input,
+        tokenBudget: parsed.data.tokenBudget,
+      });
+      respond(response, 201, pkg);
+      return;
+    }
+    if (fusionSession && request.method === "DELETE") {
+      runtime.fusion.deleteSession(fusionSession[1]!);
+      respond(response, 200, { deleted: true });
+      return;
+    }
+    const fusionSegment =
+      /^\/api\/v1\/sessions\/([0-9a-f-]{36})\/context-fusion\/segments\/([0-9a-f-]{36})$/i.exec(
+        url.pathname,
+      );
+    if (fusionSegment && request.method === "PUT") {
+      const body = await readJson(request);
+      if (
+        !body ||
+        typeof body !== "object" ||
+        typeof (body as Record<string, unknown>).text !== "string"
+      ) {
+        respond(response, 400, {
+          error: "Reviewed discussion text is required.",
+        });
+        return;
+      }
+      const currentInput = loadFusionInput(localDb, runtime, fusionSegment[1]!);
+      if (!currentInput) {
+        respond(response, 404, { error: "Session was not found." });
+        return;
+      }
+      const fingerprint = runtime.fusion.fingerprint(currentInput);
+      const current = runtime.fusion.latest(fusionSegment[1]!, fingerprint);
+      if (!current || current.status === "stale") {
+        respond(response, 409, {
+          error: "Context package is stale. Rebuild before editing.",
+        });
+        return;
+      }
+      try {
+        respond(
+          response,
+          200,
+          runtime.fusion.editSegment(
+            fusionSegment[1]!,
+            fusionSegment[2]!,
+            (body as { text: string }).text,
+          ),
+        );
+      } catch (error) {
+        respond(response, 400, {
+          error:
+            error instanceof Error
+              ? error.message
+              : "Could not update discussion.",
+        });
+      }
+      return;
+    }
+    const splitSegment =
+      /^\/api\/v1\/sessions\/([0-9a-f-]{36})\/context-fusion\/segments\/([0-9a-f-]{36})\/split$/i.exec(
+        url.pathname,
+      );
+    if (splitSegment && request.method === "POST") {
+      const body = await readJson(request);
+      if (
+        !body ||
+        typeof body !== "object" ||
+        typeof (body as Record<string, unknown>).text !== "string" ||
+        !Number.isSafeInteger((body as Record<string, unknown>).splitAt)
+      ) {
+        respond(response, 400, {
+          error: "Reviewed text and a split cursor are required.",
+        });
+        return;
+      }
+      const input = loadFusionInput(localDb, runtime, splitSegment[1]!);
+      if (!input) {
+        respond(response, 404, { error: "Session was not found." });
+        return;
+      }
+      const current = runtime.fusion.latest(
+        splitSegment[1]!,
+        runtime.fusion.fingerprint(input),
+      );
+      if (!current || current.status === "stale") {
+        respond(response, 409, {
+          error: "Context package is stale. Rebuild before editing.",
+        });
+        return;
+      }
+      try {
+        respond(
+          response,
+          200,
+          runtime.fusion.splitSegment(
+            splitSegment[1]!,
+            splitSegment[2]!,
+            (body as { text: string }).text,
+            (body as { splitAt: number }).splitAt,
+          ),
+        );
+      } catch (error) {
+        respond(response, 400, {
+          error:
+            error instanceof Error
+              ? error.message
+              : "Could not split discussion.",
+        });
+      }
+      return;
+    }
+    const mergeSegments =
+      /^\/api\/v1\/sessions\/([0-9a-f-]{36})\/context-fusion\/segments\/merge$/i.exec(
+        url.pathname,
+      );
+    if (mergeSegments && request.method === "POST") {
+      const body = await readJson(request);
+      const ids =
+        body && typeof body === "object"
+          ? (body as Record<string, unknown>).segmentIds
+          : undefined;
+      if (
+        !Array.isArray(ids) ||
+        ids.length !== 2 ||
+        !ids.every(
+          (id) => typeof id === "string" && /^[0-9a-f-]{36}$/i.test(id),
+        )
+      ) {
+        respond(response, 400, {
+          error: "Choose two adjacent discussion IDs.",
+        });
+        return;
+      }
+      const input = loadFusionInput(localDb, runtime, mergeSegments[1]!);
+      if (!input) {
+        respond(response, 404, { error: "Session was not found." });
+        return;
+      }
+      const current = runtime.fusion.latest(
+        mergeSegments[1]!,
+        runtime.fusion.fingerprint(input),
+      );
+      if (!current || current.status === "stale") {
+        respond(response, 409, {
+          error: "Context package is stale. Rebuild before editing.",
+        });
+        return;
+      }
+      try {
+        respond(
+          response,
+          200,
+          runtime.fusion.mergeSegments(mergeSegments[1]!, ids as string[]),
+        );
+      } catch (error) {
+        respond(response, 400, {
+          error:
+            error instanceof Error
+              ? error.message
+              : "Could not merge discussions.",
+        });
+      }
+      return;
+    }
+    const fusionAnalyze =
+      /^\/api\/v1\/context-fusion\/([0-9a-f-]{36})\/analyze$/i.exec(
+        url.pathname,
+      );
+    if (fusionAnalyze && request.method === "POST") {
+      const body = await readJson(request);
+      const value =
+        body && typeof body === "object"
+          ? (body as Record<string, unknown>)
+          : {};
+      const segmentId = value.segmentId;
+      const currentInput = loadFusionInput(localDb, runtime, fusionAnalyze[1]!);
+      const pkg = currentInput
+        ? runtime.fusion.latest(
+            fusionAnalyze[1]!,
+            runtime.fusion.fingerprint(currentInput),
+          )
+        : undefined;
+      if (!pkg || pkg.status === "stale") {
+        respond(response, 409, {
+          error:
+            "Context package is missing or stale. Rebuild it before analysis.",
+        });
+        return;
+      }
+      if (
+        typeof segmentId !== "string" ||
+        !/^[0-9a-f-]{36}$/i.test(segmentId)
+      ) {
+        respond(response, 400, { error: "A discussion segment is required." });
+        return;
+      }
+      const segment = pkg.segments.find((item) => item.id === segmentId);
+      if (!segment) {
+        respond(response, 404, { error: "Discussion segment was not found." });
+        return;
+      }
+      const repositoryIds = [
+        ...new Set(
+          pkg.references.flatMap((reference) =>
+            reference.candidates
+              .map((candidate) => candidate.repositoryId)
+              .filter((id): id is string => Boolean(id)),
+          ),
+        ),
+      ];
+      if (!repositoryIds.length) {
+        respond(response, 409, {
+          error:
+            "This discussion has no repository references. Link the relevant repositories and rebuild context first.",
+        });
+        return;
+      }
+      const snapshots: Record<string, string> = {};
+      for (const reference of pkg.references)
+        for (const candidate of reference.candidates)
+          if (
+            candidate.repositoryId &&
+            candidate.snapshotId &&
+            !snapshots[candidate.repositoryId]
+          )
+            snapshots[candidate.repositoryId] = candidate.snapshotId;
+      const analysisRequest = DiscussionAnalysisRequestSchema.parse({
+        schemaVersion: "1.0",
+        discussion: segment.transcript.slice(0, pkg.tokenBudget * 4),
+        repositoryIds,
+        ...(Object.keys(snapshots).length ? { snapshotIds: snapshots } : {}),
+        maxContextTokens: Math.max(512, Math.min(8000, pkg.tokenBudget)),
+      });
+      respond(response, 202, runtime.jobs.submit(analysisRequest));
+      return;
+    }
     const visualJob =
       /^\/api\/v1\/visual\/jobs\/([0-9a-f-]{36})(?:\/(retry|cancel))?$/i.exec(
         url.pathname,
@@ -288,17 +560,33 @@ export async function startLocalAgentServer(
         return;
       }
       try {
+        const event =
+          parsed.data.repositoryId && !parsed.data.snapshotId
+            ? (() => {
+                const row = localDb
+                  .prepare(
+                    "SELECT s.id FROM snapshots s JOIN repositories r ON r.id=s.repository_id WHERE COALESCE(r.external_id,r.id)=? ORDER BY s.indexed_at DESC LIMIT 1",
+                  )
+                  .get(parsed.data.repositoryId) as { id: string } | undefined;
+                return row
+                  ? SessionTimelineEventSchema.parse({
+                      ...parsed.data,
+                      snapshotId: row.id,
+                    })
+                  : parsed.data;
+              })()
+            : parsed.data;
         localDb
           .prepare(
             "INSERT INTO timeline_events(id,session_id,sequence,event_json) VALUES(?,?,?,?)",
           )
           .run(
-            parsed.data.id,
-            parsed.data.sessionId,
-            parsed.data.sequence,
-            JSON.stringify(parsed.data),
+            event.id,
+            event.sessionId,
+            event.sequence,
+            JSON.stringify(event),
           );
-        respond(response, 201, { event: parsed.data });
+        respond(response, 201, { event });
       } catch {
         respond(response, 409, {
           error: "Timeline event sequence already exists.",
@@ -512,6 +800,59 @@ export async function startLocalAgentServer(
       );
       await runtime.close();
     },
+  };
+}
+
+function loadFusionInput(
+  db: DatabaseSync,
+  runtime: ReturnType<typeof createIntelligenceRuntime>,
+  sessionId: string,
+) {
+  const exists = db
+    .prepare("SELECT id FROM sessions WHERE id=?")
+    .get(sessionId);
+  if (!exists) return undefined;
+  const rows = db
+    .prepare(
+      "SELECT event_json FROM timeline_events WHERE session_id=? ORDER BY sequence",
+    )
+    .all(sessionId) as { event_json: string }[];
+  const events = rows.flatMap((row) => {
+    try {
+      const event = SessionTimelineEventSchema.parse(
+        JSON.parse(row.event_json),
+      );
+      if (
+        event.artifactId &&
+        runtime.artifactStore &&
+        !runtime.artifactStore.get(event.artifactId)
+      )
+        return [];
+      if (event.repositoryId && event.snapshotId) {
+        const snapshot = db
+          .prepare(
+            "SELECT s.id FROM snapshots s JOIN repositories r ON r.id=s.repository_id WHERE s.id=? AND COALESCE(r.external_id,r.id)=?",
+          )
+          .get(event.snapshotId, event.repositoryId);
+        if (!snapshot) return [];
+      }
+      return [event];
+    } catch {
+      return [];
+    }
+  });
+  return {
+    sessionId,
+    events,
+    transcripts: runtime.transcription.segments(sessionId),
+    revisions: runtime.transcription.allRevisions(sessionId),
+    visuals: runtime.visual
+      .listEvidence(sessionId)
+      .filter(
+        (item) =>
+          !runtime.artifactStore ||
+          Boolean(runtime.artifactStore.get(item.artifactId)),
+      ),
   };
 }
 

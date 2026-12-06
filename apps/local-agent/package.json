@@ -23,6 +23,7 @@
     "@omi/contracts": "workspace:*",
     "@omi/repository-engine": "workspace:*",
     "@omi/context-engine": "workspace:*",
+    "@omi/context-fusion": "workspace:*",
     "@omi/artifact-store": "workspace:*",
     "@omi/ai-providers": "workspace:*",
     "@omi/intelligence-engine": "workspace:*",

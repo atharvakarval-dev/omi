@@ -6,3 +6,4 @@ export * from "./intelligence";
 export * from "./timeline";
 export * from "./audio";
 export * from "./visual";
+export * from "./context-fusion";

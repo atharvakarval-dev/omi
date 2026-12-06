@@ -1,4 +1,11 @@
-import { Children, Suspense, lazy, useEffect, useState } from "react";
+import {
+  Children,
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useState,
+} from "react";
 import type { FormEvent, ReactNode } from "react";
 import type { Readiness } from "@omi/contracts";
 import { DesktopControls } from "./DesktopControls";
@@ -21,11 +28,11 @@ import {
 } from "./api";
 
 const navItems = [
-  { label: "Overview", icon: "O" },
-  { label: "Meetings", icon: "M" },
-  { label: "Repositories", icon: "R" },
-  { label: "Search", icon: "S" },
-  { label: "Intelligence", icon: "I" },
+  { label: "Overview", icon: "home" },
+  { label: "Meetings", icon: "calendar" },
+  { label: "Repositories", icon: "layers" },
+  { label: "Intelligence", icon: "sparkles" },
+  { label: "Settings", icon: "settings" },
 ];
 
 export function App() {
@@ -39,6 +46,31 @@ export function App() {
   const [repositories, setRepositories] = useState<Repository[]>([]);
   const [title, setTitle] = useState("");
   const [busy, setBusy] = useState(false);
+  const [startDesktopSession, setStartDesktopSession] = useState<
+    (() => void) | undefined
+  >();
+  const [desktopSummary, setDesktopSummary] = useState<{
+    modelCount: number;
+    memoryGb: string;
+    cpuThreads: number;
+  }>();
+  const registerDesktopStart = useCallback(
+    (action: (() => void) | undefined) => {
+      setStartDesktopSession(() => action);
+    },
+    [],
+  );
+
+  useEffect(() => {
+    const handleShortcut = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setActiveNav("Search");
+      }
+    };
+    window.addEventListener("keydown", handleShortcut);
+    return () => window.removeEventListener("keydown", handleShortcut);
+  }, []);
 
   const refresh = async () => {
     if (desktopMode) return;
@@ -121,8 +153,14 @@ export function App() {
   return (
     <div className="shell">
       <aside className="rail" aria-label="Primary navigation">
-        <div className="brand" aria-label="Omi">
-          o
+        <div className="brandRow">
+          <div className="brand" aria-hidden="true">
+            <span />
+          </div>
+          <strong>Omi</strong>
+          <span className="brandChevron" aria-hidden="true">
+            ⌄
+          </span>
         </div>
         <div className="navGroup">
           {navItems.map((item) => (
@@ -132,87 +170,138 @@ export function App() {
                 "navButton " + (activeNav === item.label ? "selected" : "")
               }
               onClick={() => setActiveNav(item.label)}
-              aria-label={item.label}
               title={item.label}
             >
-              <span aria-hidden="true">{item.icon}</span>
+              <NavIcon name={item.icon} />
+              <span>{item.label}</span>
             </button>
           ))}
         </div>
         <div className="railBottom">
-          <button
-            className={
-              "navButton " + (activeNav === "Settings" ? "selected" : "")
-            }
-            aria-label="Settings"
-            title="Settings"
-            onClick={() => setActiveNav("Settings")}
-          ></button>
-          <div
-            className="avatar"
-            aria-label={token ? "Installation connected" : "Not connected"}
-          >
-            {token ? "O" : "?"}
+          <div className="deviceState">
+            <i />
+            <div>
+              <strong>
+                {desktopMode
+                  ? "Local device online"
+                  : token
+                    ? "Workspace connected"
+                    : "Workspace not connected"}
+              </strong>
+              <span>
+                {desktopMode
+                  ? "Omi desktop agent · v0.6.0"
+                  : "Omi engineering memory"}
+              </span>
+            </div>
+            <span
+              className="deviceInfo"
+              title="Repository content stays on this device"
+            >
+              ⓘ
+            </span>
           </div>
         </div>
       </aside>
       <main className="main">
         <header className="topbar">
-          <div className="brandTitle">Engineering memory</div>
+          <div className="breadcrumb">
+            <span>Workspace</span>
+            <b>/</b>
+            <strong>{activeNav === "Overview" ? "Overview" : activeNav}</strong>
+          </div>
           <div className="topbarRight">
-            <span
-              className={
-                "apiState " +
-                (readiness?.status === "ok" ? "good" : error ? "bad" : "")
-              }
-            >
-              <i />
-              {desktopMode
-                ? "Local desktop mode"
-                : readiness?.status === "ok"
-                  ? "API connected"
-                  : error
-                    ? "Needs attention"
-                    : "Connecting"}
-            </span>
             <button
-              className="topIcon"
-              aria-label="Settings"
-              title="Settings"
-              onClick={() => setActiveNav("Settings")}
-            ></button>
+              className="searchTrigger"
+              onClick={() => setActiveNav("Search")}
+            >
+              <NavIcon name="search" />
+              <span>Search...</span>
+              <kbd>Ctrl K</kbd>
+            </button>
+            <span className="privacyState">
+              <NavIcon name="shield" />
+              <span>Privacy: Local only</span>
+              <b>⌄</b>
+            </span>
           </div>
         </header>
         <div className="content">
           {activeNav === "Overview" && (
             <>
-              <DesktopControls />
-              <section className="welcome">
-                <div className="kicker">LOCAL FIRST ENGINEERING MEMORY</div>
-                <h1>
-                  Keep the decisions
-                  <br />
-                  close to the code.
-                </h1>
-                <p>
-                  Meeting context, repository evidence, and implementation plans
-                  in one place.
-                </p>
-                <div className="welcomeActions">
-                  <button
-                    className="button primary"
-                    onClick={() => setActiveNav("Meetings")}
-                  >
-                    Open meetings
-                  </button>
-                  <button
-                    className="button"
-                    onClick={() => setActiveNav("Repositories")}
-                  >
-                    Browse repositories
-                  </button>
+              <section className="overviewHeading">
+                <div>
+                  <h1>Overview</h1>
+                  <p>
+                    Capture discussions, code context and decisions from your
+                    engineering meetings.
+                  </p>
                 </div>
+                <button
+                  className="button primary startSessionButton"
+                  disabled={desktopMode && !startDesktopSession}
+                  onClick={() =>
+                    desktopMode
+                      ? startDesktopSession?.()
+                      : setActiveNav("Meetings")
+                  }
+                >
+                  <NavIcon name="play" />
+                  {desktopMode && !startDesktopSession
+                    ? "Session in progress"
+                    : "Start session"}
+                </button>
               </section>
+              {desktopMode ? (
+                <DesktopControls
+                  onStartReady={registerDesktopStart}
+                  onStatusReady={setDesktopSummary}
+                />
+              ) : (
+                <form className="panel overviewSession" onSubmit={startMeeting}>
+                  <div className="overviewSessionTitle">
+                    <strong>Start a meeting session</strong>
+                    <span>
+                      Record audio and optional screen activity. All processing
+                      and storage stay on this device.
+                    </span>
+                  </div>
+                  <div className="overviewSessionControls">
+                    <input
+                      className="textInput"
+                      value={title}
+                      onChange={(event) => setTitle(event.target.value)}
+                      placeholder="Engineering session"
+                      aria-label="Meeting title"
+                      maxLength={240}
+                    />
+                    <div className="capturePill">
+                      <NavIcon name="mic" />
+                      <span>Microphone</span>
+                      <i>Off</i>
+                    </div>
+                    <div className="capturePill">
+                      <NavIcon name="volume" />
+                      <span>System audio</span>
+                      <i>Off</i>
+                    </div>
+                    <div className="capturePill">
+                      <NavIcon name="monitor" />
+                      <span>Screen capture</span>
+                      <i>Off</i>
+                    </div>
+                  </div>
+                  <div className="localProcessing">
+                    <span>
+                      <NavIcon name="laptop" />
+                      Local processing
+                    </span>
+                    <p>
+                      Audio, transcription, OCR and analysis run on this device.
+                    </p>
+                  </div>
+                </form>
+              )}
               {!desktopMode && !token && (
                 <ConnectCard
                   tokenDraft={tokenDraft}
@@ -220,72 +309,94 @@ export function App() {
                   connect={connect}
                 />
               )}
-              <section className="grid">
-                <article className="panel focusPanel">
-                  <div className="panelHeader">
-                    <div>
-                      <span className="kicker">YOUR WORKSPACE</span>
-                      <h2>Repositories</h2>
-                    </div>
-                    <span className="panelIcon"></span>
-                  </div>
-                  <p className="panelText">
-                    Source files remain on this machine. Omi stores repository
-                    metadata and links your editor context to meeting notes.
-                  </p>
-                  <DataList
-                    empty={
-                      desktopMode
-                        ? "Index a repository from the Omi VS Code extension to see local evidence."
-                        : "No repository connected yet"
-                    }
-                  >
-                    {repositories.slice(0, 5).map((repo) => (
-                      <div className="dataRow" key={repo.id}>
-                        <span className="repoGlyph">R</span>
-                        <div>
-                          <strong>{repo.name}</strong>
-                          <span>
-                            {repo.defaultBranch || "Branch not detected"}
-                          </span>
-                        </div>
-                      </div>
-                    ))}
-                  </DataList>
-                  <button
-                    className="textButton"
-                    onClick={() => setActiveNav("Repositories")}
-                  >
-                    View repositories{" "}
-                  </button>
-                </article>
-                <article className="panel statusPanel">
-                  <div className="panelHeader">
-                    <div>
-                      <span className="kicker">SYSTEM STATUS</span>
-                      <h2>Services</h2>
-                    </div>
-                    <button className="refresh" onClick={() => void refresh()}>
-                      Refresh
+              <section className="overviewLower">
+                <article className="panel overviewMeetings">
+                  <div className="overviewSectionHeader">
+                    <h2>Recent meetings</h2>
+                    <button
+                      className="textButton"
+                      onClick={() => setActiveNav("Meetings")}
+                    >
+                      View all <span aria-hidden="true">→</span>
                     </button>
+                  </div>
+                  <MeetingTable
+                    meetings={meetings.slice(0, 5)}
+                    onEmptyAction={() =>
+                      desktopMode
+                        ? startDesktopSession?.()
+                        : setActiveNav("Meetings")
+                    }
+                  />
+                </article>
+                <article className="panel overviewRepositories">
+                  <div className="panelHeader">
+                    <NavIcon name="layers" />
+                    <div>
+                      <h2>Connected repositories</h2>
+                      <p>
+                        Link your code repositories to enable code-aware meeting
+                        analysis.
+                      </p>
+                    </div>
+                  </div>
+                  {repositories.length ? (
+                    <DataList empty="">
+                      <>
+                        {repositories.slice(0, 3).map((repo) => (
+                          <div className="dataRow" key={repo.id}>
+                            <span className="repoGlyph">R</span>
+                            <div>
+                              <strong>{repo.name}</strong>
+                              <span>
+                                {repo.defaultBranch || "Branch not detected"}
+                              </span>
+                            </div>
+                          </div>
+                        ))}
+                      </>
+                    </DataList>
+                  ) : (
+                    <div className="overviewRepoEmpty">
+                      <div className="codeGlyph">
+                        <NavIcon name="code" />
+                      </div>
+                      <strong>No repositories connected</strong>
+                      <span>
+                        Index a repository from your IDE or add one manually.
+                      </span>
+                      <button
+                        className="button outlineAccent"
+                        onClick={() => setActiveNav("Repositories")}
+                      >
+                        <NavIcon name="plus" />
+                        Add repository
+                      </button>
+                    </div>
+                  )}
+                </article>
+                <article className="panel overviewReadiness">
+                  <div className="panelHeader">
+                    <NavIcon name="settings" />
+                    <div>
+                      <h2>System readiness</h2>
+                      <p>
+                        Local services and resources for capture and analysis.
+                      </p>
+                    </div>
                   </div>
                   <div className="serviceList">
                     {desktopMode ? (
                       <>
                         <Service
-                          label="Desktop agent"
+                          label="Local agent"
                           state="available"
-                          detail="Local process and SQLite session store"
+                          detail="Capture, processing and session store"
                         />
                         <Service
-                          label="Repository intelligence"
+                          label="Repository engine"
                           state="available"
-                          detail="Indexed and searched on this machine"
-                        />
-                        <Service
-                          label="Local inference"
-                          state="later"
-                          detail="Model status appears in the session panel"
+                          detail="Indexing, search and dependency analysis"
                         />
                       </>
                     ) : (
@@ -325,33 +436,40 @@ export function App() {
                               : "Waiting for Redis"
                           }
                         />
-                        <Service
-                          label="AI providers"
-                          state="later"
-                          detail="No provider configured"
-                        />
+                      </>
+                    )}
+                    {desktopMode && (
+                      <>
+                        <div className="resourceRow">
+                          <NavIcon name="cube" />
+                          <span>Installed models</span>
+                          <b>
+                            {desktopSummary
+                              ? `${desktopSummary.modelCount} models`
+                              : "Checking"}
+                          </b>
+                        </div>
+                        <div className="resourceRow">
+                          <NavIcon name="cpu" />
+                          <span>Memory (RAM)</span>
+                          <b>
+                            {desktopSummary
+                              ? `${desktopSummary.memoryGb} GB`
+                              : "Checking"}
+                          </b>
+                        </div>
+                        <div className="resourceRow">
+                          <NavIcon name="cpu" />
+                          <span>CPU threads</span>
+                          <b>
+                            {desktopSummary
+                              ? `${desktopSummary.cpuThreads} threads`
+                              : "Checking"}
+                          </b>
+                        </div>
                       </>
                     )}
                   </div>
-                </article>
-                <article className="panel widePanel">
-                  <div className="panelHeader">
-                    <div>
-                      <span className="kicker">RECENT MEETINGS</span>
-                      <h2>Conversations tied to code</h2>
-                    </div>
-                    <button
-                      className="textButton"
-                      onClick={() => setActiveNav("Meetings")}
-                    >
-                      All meetings{" "}
-                    </button>
-                  </div>
-                  <MeetingList
-                    meetings={meetings.slice(0, 3)}
-                    stop={finishMeeting}
-                    busy={busy}
-                  />
                 </article>
               </section>
             </>
@@ -671,6 +789,168 @@ function MeetingList({
         </div>
       ))}
     </div>
+  );
+}
+
+function MeetingTable({
+  meetings,
+  onEmptyAction,
+}: {
+  meetings: Meeting[];
+  onEmptyAction: () => void;
+}) {
+  return (
+    <div className="meetingTable">
+      <div className="meetingTableHead">
+        <span>Title</span>
+        <span>Duration</span>
+        <span>Status</span>
+        <span>Date</span>
+      </div>
+      {meetings.length ? (
+        meetings.map((meeting) => (
+          <div className="meetingTableRow" key={meeting.id}>
+            <strong>{meeting.title}</strong>
+            <span>
+              {meeting.endedAt
+                ? `${Math.max(1, Math.round((Date.parse(meeting.endedAt) - Date.parse(meeting.startedAt)) / 60000))} min`
+                : "—"}
+            </span>
+            <span className="meetingStatus">{meeting.status}</span>
+            <time dateTime={meeting.startedAt}>
+              {new Date(meeting.startedAt).toLocaleDateString()}
+            </time>
+          </div>
+        ))
+      ) : (
+        <div className="meetingTableEmpty">
+          <NavIcon name="calendar" />
+          <strong>No meetings yet</strong>
+          <span>
+            Start a session to capture your first engineering meeting.
+          </span>
+          <button className="button outlineAccent" onClick={onEmptyAction}>
+            <NavIcon name="play" />
+            Start a session
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function NavIcon({ name }: { name: string }) {
+  const common = {
+    fill: "none",
+    stroke: "currentColor",
+    strokeWidth: 1.7,
+    strokeLinecap: "round" as const,
+    strokeLinejoin: "round" as const,
+  };
+  const paths: Record<string, ReactNode> = {
+    home: (
+      <>
+        <path d="m3 10 9-7 9 7" />
+        <path d="M5 9v11h14V9M9 20v-6h6v6" />
+      </>
+    ),
+    calendar: (
+      <>
+        <rect x="3" y="5" width="18" height="16" rx="2" />
+        <path d="M16 3v4M8 3v4M3 10h18" />
+      </>
+    ),
+    layers: (
+      <>
+        <path d="m12 3 9 5-9 5-9-5 9-5Z" />
+        <path d="m3 12 9 5 9-5M3 16l9 5 9-5" />
+      </>
+    ),
+    sparkles: (
+      <>
+        <path d="m12 3 1.7 5.3L19 10l-5.3 1.7L12 17l-1.7-5.3L5 10l5.3-1.7L12 3Z" />
+        <path d="m19 15 .8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8L19 15Z" />
+      </>
+    ),
+    settings: (
+      <>
+        <circle cx="12" cy="12" r="3" />
+        <path
+          d="m19.4 15 .1.1 1.4 1.1-1.4 2.4-1.7-.6a8 8 0 0 1-1.8 1l-.3 1.8h-2.8l-.3-1.8a8 8 0 0 1-1.8-1l-1.7.6-1.4-2.4 1.4-1.1a7 7 0 0 1 0-2l-1.4-1.1 1.4-2.4 1.7.6a8 8 0 0 1 1.8-1l.3-1.8h2.8l.3 1.8a8 8 0 0 1 1.8 1l1.7-.6 1.4 2.4-1.4 1.1a7 7 0 0 1 0 2Z"
+          transform="translate(-1 -1) scale(1.08)"
+        />
+      </>
+    ),
+    search: (
+      <>
+        <circle cx="10.8" cy="10.8" r="6.8" />
+        <path d="m16 16 4.5 4.5" />
+      </>
+    ),
+    shield: (
+      <>
+        <path d="M12 3 20 6v5c0 5-3.4 8.5-8 10-4.6-1.5-8-5-8-10V6l8-3Z" />
+        <path d="m9 12 2 2 4-4" />
+      </>
+    ),
+    play: <path d="m8 5 11 7-11 7V5Z" />,
+    mic: (
+      <>
+        <rect x="9" y="3" width="6" height="12" rx="3" />
+        <path d="M5 11a7 7 0 0 0 14 0M12 18v3m-4 0h8" />
+      </>
+    ),
+    volume: (
+      <>
+        <path d="M4 10v4h4l5 4V6l-5 4H4Z" />
+        <path d="M17 9a5 5 0 0 1 0 6m2-9a9 9 0 0 1 0 12" />
+      </>
+    ),
+    monitor: (
+      <>
+        <rect x="3" y="4" width="18" height="13" rx="2" />
+        <path d="M8 21h8m-4-4v4" />
+      </>
+    ),
+    laptop: (
+      <>
+        <rect x="5" y="4" width="14" height="11" rx="1" />
+        <path d="M2 19h20l-2-4H4l-2 4Z" />
+      </>
+    ),
+    code: (
+      <>
+        <path d="m8 8-4 4 4 4m8-8 4 4-4 4m-2-11-4 14" />
+      </>
+    ),
+    plus: (
+      <>
+        <path d="M12 5v14M5 12h14" />
+      </>
+    ),
+    cube: (
+      <>
+        <path d="m12 3 9 5v8l-9 5-9-5V8l9-5Z" />
+        <path d="m3 8 9 5 9-5m-9 5v8" />
+      </>
+    ),
+    cpu: (
+      <>
+        <rect x="6" y="6" width="12" height="12" rx="2" />
+        <path d="M9 9h6v6H9zM9 2v4m6-4v4M9 18v4m6-4v4M2 9h4m-4 6h4m12-6h4m-4 6h4" />
+      </>
+    ),
+  };
+  return (
+    <svg
+      aria-hidden="true"
+      width="18"
+      height="18"
+      viewBox="0 0 24 24"
+      {...common}
+    >
+      {paths[name] ?? paths.sparkles}
+    </svg>
   );
 }
 

@@ -17,6 +17,7 @@ import {
   defaultRepositoryDatabasePath,
 } from "@omi/repository-engine";
 import { mapVisualTextToRepositories } from "./visual-mapping";
+import { ContextFusionEngine } from "@omi/context-fusion";
 
 export function createIntelligenceRuntime(
   databasePath = defaultRepositoryDatabasePath(),
@@ -54,6 +55,10 @@ export function createIntelligenceRuntime(
   });
   const store = new IntelligenceJobStore(repositories.getDatabase().getDb());
   const jobs = new IntelligenceJobRunner(store, intelligence);
+  const fusion = new ContextFusionEngine(
+    repositories.getDatabase().getDb(),
+    repositories.getDatabase(),
+  );
   const configuredWhisperMemoryMb = Number(
     process.env.OMI_WHISPER_MEMORY_MB ?? 1536,
   );
@@ -213,6 +218,7 @@ export function createIntelligenceRuntime(
     intelligence,
     store,
     jobs,
+    fusion,
     transcription,
     visual,
     artifactStore,

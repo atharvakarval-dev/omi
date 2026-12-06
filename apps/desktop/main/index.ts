@@ -669,6 +669,134 @@ function registerHandlers(dataDirectory: string): void {
       return agentRequest(`/api/v1/sessions/${sessionId}/transcription`);
     },
   );
+  ipcMain.handle("desktop:context-fusion-get", async (_event, id: unknown) => {
+    if (typeof id !== "string" || !/^[0-9a-f-]{36}$/i.test(id))
+      throw new Error("Invalid session ID.");
+    return agentRequest(`/api/v1/sessions/${id}/context-fusion`);
+  });
+  ipcMain.handle(
+    "desktop:context-fusion-build",
+    async (_event, id: unknown) => {
+      if (typeof id !== "string" || !/^[0-9a-f-]{36}$/i.test(id))
+        throw new Error("Invalid session ID.");
+      return agentRequest(`/api/v1/sessions/${id}/context-fusion`, "POST", {
+        schemaVersion: "1.0",
+        sessionId: id,
+        tokenBudget: 4000,
+      });
+    },
+  );
+  ipcMain.handle(
+    "desktop:context-fusion-edit",
+    async (_event, sessionId: unknown, segmentId: unknown, text: unknown) => {
+      if (
+        typeof sessionId !== "string" ||
+        !/^[0-9a-f-]{36}$/i.test(sessionId) ||
+        typeof segmentId !== "string" ||
+        !/^[0-9a-f-]{36}$/i.test(segmentId) ||
+        typeof text !== "string" ||
+        text.length > 30_000
+      )
+        throw new Error("Invalid reviewed discussion.");
+      return agentRequest(
+        `/api/v1/sessions/${sessionId}/context-fusion/segments/${segmentId}`,
+        "PUT",
+        { text },
+      );
+    },
+  );
+  ipcMain.handle(
+    "desktop:context-fusion-split",
+    async (
+      _event,
+      sessionId: unknown,
+      segmentId: unknown,
+      text: unknown,
+      splitAt: unknown,
+    ) => {
+      if (
+        typeof sessionId !== "string" ||
+        !/^[0-9a-f-]{36}$/i.test(sessionId) ||
+        typeof segmentId !== "string" ||
+        !/^[0-9a-f-]{36}$/i.test(segmentId) ||
+        typeof text !== "string" ||
+        text.length > 30_000 ||
+        !Number.isSafeInteger(splitAt)
+      )
+        throw new Error("Invalid discussion split request.");
+      return agentRequest(
+        `/api/v1/sessions/${sessionId}/context-fusion/segments/${segmentId}/split`,
+        "POST",
+        { text, splitAt },
+      );
+    },
+  );
+  ipcMain.handle(
+    "desktop:context-fusion-merge",
+    async (_event, sessionId: unknown, segmentIds: unknown) => {
+      if (
+        typeof sessionId !== "string" ||
+        !/^[0-9a-f-]{36}$/i.test(sessionId) ||
+        !Array.isArray(segmentIds) ||
+        segmentIds.length !== 2 ||
+        !segmentIds.every(
+          (id) => typeof id === "string" && /^[0-9a-f-]{36}$/i.test(id),
+        )
+      )
+        throw new Error("Invalid discussion merge request.");
+      return agentRequest(
+        `/api/v1/sessions/${sessionId}/context-fusion/segments/merge`,
+        "POST",
+        { segmentIds },
+      );
+    },
+  );
+  ipcMain.handle(
+    "desktop:context-fusion-analyze",
+    async (_event, sessionId: unknown, segmentId: unknown) => {
+      if (
+        typeof sessionId !== "string" ||
+        !/^[0-9a-f-]{36}$/i.test(sessionId) ||
+        typeof segmentId !== "string" ||
+        !/^[0-9a-f-]{36}$/i.test(segmentId)
+      )
+        throw new Error("Invalid discussion reference.");
+      return agentRequest(
+        `/api/v1/context-fusion/${sessionId}/analyze`,
+        "POST",
+        { segmentId },
+      );
+    },
+  );
+  ipcMain.handle(
+    "desktop:context-fusion-open-file",
+    async (_event, value: unknown) => {
+      if (!value || typeof value !== "object")
+        throw new Error("Invalid indexed source reference.");
+      const item = value as Record<string, unknown>;
+      if (
+        item.confidence !== "verified" ||
+        typeof item.repositoryId !== "string" ||
+        typeof item.snapshotId !== "string" ||
+        typeof item.relativePath !== "string"
+      )
+        throw new Error("Only verified source references can be opened.");
+      const result = (await agentRequest(
+        "/api/v1/repositories/open-file",
+        "POST",
+        {
+          repositoryId: item.repositoryId,
+          snapshotId: item.snapshotId,
+          relativePath: item.relativePath,
+        },
+      )) as { path?: unknown };
+      if (typeof result.path !== "string")
+        throw new Error("The indexed source file is unavailable.");
+      const error = await shell.openPath(result.path);
+      if (error) throw new Error(error);
+      return true;
+    },
+  );
   ipcMain.handle(
     "desktop:transcription-submit",
     async (_event, payload: unknown) =>
@@ -836,6 +964,10 @@ function registerHandlers(dataDirectory: string): void {
         "DELETE",
       );
       await agentRequest(`/api/v1/sessions/${sessionId}/visual`, "DELETE");
+      await agentRequest(
+        `/api/v1/sessions/${sessionId}/context-fusion`,
+        "DELETE",
+      );
       for (const artifact of artifacts.list(sessionId))
         if (!sessions.hasArtifactReferenceOutside(artifact.id, sessionId))
           await artifacts.delete(artifact.id);

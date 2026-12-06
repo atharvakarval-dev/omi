@@ -194,6 +194,11 @@ export class AudioCapture {
     await Promise.all(this.tracks.map((track) => track.tail));
     await this.desktop.setAudioActive(false);
   }
+  async stopSource(source: Source) {
+    for (const track of [...this.tracks]) {
+      if (track.source === source) await this.stopTrack(track, "stopped");
+    }
+  }
   private onWorkletMessage(track: Track, message: WorkletMessage) {
     if (message.type === "meter") {
       const now = Date.now();

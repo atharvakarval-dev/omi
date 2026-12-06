@@ -94,6 +94,39 @@ const desktopApi = {
     ipcRenderer.invoke("desktop:transcription-runtime"),
   getTranscriptionSession: (sessionId: string) =>
     ipcRenderer.invoke("desktop:transcription-session", sessionId),
+  getContextFusion: (sessionId: string) =>
+    ipcRenderer.invoke("desktop:context-fusion-get", sessionId),
+  buildContextFusion: (sessionId: string) =>
+    ipcRenderer.invoke("desktop:context-fusion-build", sessionId),
+  editContextSegment: (sessionId: string, segmentId: string, text: string) =>
+    ipcRenderer.invoke(
+      "desktop:context-fusion-edit",
+      sessionId,
+      segmentId,
+      text,
+    ),
+  splitContextSegment: (
+    sessionId: string,
+    segmentId: string,
+    text: string,
+    splitAt: number,
+  ) =>
+    ipcRenderer.invoke(
+      "desktop:context-fusion-split",
+      sessionId,
+      segmentId,
+      text,
+      splitAt,
+    ),
+  mergeContextSegments: (
+    sessionId: string,
+    segmentIds: readonly [string, string],
+  ) =>
+    ipcRenderer.invoke("desktop:context-fusion-merge", sessionId, segmentIds),
+  analyzeContextSegment: (sessionId: string, segmentId: string) =>
+    ipcRenderer.invoke("desktop:context-fusion-analyze", sessionId, segmentId),
+  openContextFile: (candidate: unknown) =>
+    ipcRenderer.invoke("desktop:context-fusion-open-file", candidate),
   submitTranscription: (request: unknown) =>
     ipcRenderer.invoke("desktop:transcription-submit", request),
   retryTranscription: (jobId: string) =>

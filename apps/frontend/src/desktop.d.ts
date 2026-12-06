@@ -1,4 +1,5 @@
 import type { SessionTimelineEvent } from "@omi/contracts";
+import type { EngineeringContextPackage } from "@omi/contracts";
 import type {
   OCRJob,
   VisualEvidence,
@@ -97,6 +98,30 @@ interface OmiDesktopBridge {
       revisedAt: string;
     }[];
   }>;
+  getContextFusion(
+    sessionId: string,
+  ): Promise<EngineeringContextPackage | null>;
+  buildContextFusion(sessionId: string): Promise<EngineeringContextPackage>;
+  editContextSegment(
+    sessionId: string,
+    segmentId: string,
+    text: string,
+  ): Promise<EngineeringContextPackage>;
+  splitContextSegment(
+    sessionId: string,
+    segmentId: string,
+    text: string,
+    splitAt: number,
+  ): Promise<EngineeringContextPackage>;
+  mergeContextSegments(
+    sessionId: string,
+    segmentIds: readonly [string, string],
+  ): Promise<EngineeringContextPackage>;
+  analyzeContextSegment(
+    sessionId: string,
+    segmentId: string,
+  ): Promise<{ id: string; state: string }>;
+  openContextFile(candidate: unknown): Promise<boolean>;
   submitTranscription(request: unknown): Promise<{ job: any }>;
   retryTranscription(jobId: string): Promise<unknown>;
   reviseTranscript(segmentId: string, text: string): Promise<unknown>;
