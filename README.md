@@ -1,6 +1,60 @@
 # Omi
 
-Omi is a local-first engineering memory product. This pnpm workspace separates the web experience, API, local repository agent, VS Code adapter, desktop app, versioned contracts, and provider-neutral connector interfaces. Root tasks use pnpm's recursive runner so they work consistently on Windows and Unix.
+<p align="center">
+  <img src="omi-readme.png" alt="Omi logo: the Omi wordmark beside the Omi mark on black" width="680" />
+</p>
+
+<p align="center">
+  <strong>Local-first AI meeting notes for software teams, connected to your IDE and codebase.</strong>
+  <br />
+  <sub>Capture the discussion. Find the code. Keep the context.</sub>
+</p>
+
+Omi connects consent-based meeting audio, screenshots, IDE activity, and local repository search. It turns engineering discussions into searchable notes and evidence-linked change proposals that point to relevant files and symbols. Repository indexes and recordings stay on your device; remote model inference is optional and may send selected context to the provider you configure.
+
+<p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="docs/architecture.md">Architecture</a> ·
+  <a href="docs/roadmap.md">Roadmap</a> ·
+  <a href="https://github.com/atharvakarval-dev/omi">Star on GitHub</a>
+</p>
+
+Omi is a public project in active development. Audio recording, screen capture, repository context, and code changes are explicit: capture requires consent, repository contents are indexed locally, and Omi proposes changes without editing source files.
+
+## Quick start
+
+```console
+omi@local:~$ corepack pnpm install
+omi@local:~$ corepack pnpm --filter @omi/desktop dev
+```
+
+For the full web and API workspace setup—including Docker services, database migration, and workspace provisioning—continue to [Local setup](#local-setup).
+
+## Why Omi
+
+Engineering decisions often get separated from the code they affect. Omi is a local-first meeting notetaker and repository context tool for developers who want meeting notes linked to implementation evidence.
+
+- **Capture engineering discussions:** Record microphone and supported system audio with explicit controls; transcribe locally with a separately installed Whisper runtime.
+- **Keep visual context:** Capture a selected screen or window with permission, then review significant frames and local OCR results.
+- **Find relevant code:** Index repositories on-device and search files, symbols, API routes, and dependencies from the desktop app or VS Code.
+- **Connect discussion to code:** Build evidence-linked context from transcript segments, screenshots, IDE activity, and repository search. Review proposed file-level impacts with source paths and line ranges.
+- **Choose local AI:** Use installed Ollama or llama.cpp models for optional analysis. Remote inference is opt-in; selected discussion text and retrieved snippets may be sent to the configured remote endpoint.
+
+### Common questions
+
+**What is Omi?** Omi is a local-first AI meeting notetaker for software teams. It connects meeting context with searchable local repositories so developers can revisit decisions alongside relevant code evidence.
+
+**Does Omi upload my repository?** Repository files and the searchable source index remain local. Omi sends repository metadata to its API only when configured. If you opt into a remote model endpoint, selected discussion text and retrieved source snippets are sent to that provider.
+
+**Can Omi change my code automatically?** No. Omi produces reviewable, evidence-linked change proposals; it does not modify repository files.
+
+**Which editor does Omi connect to?** The current editor integration is a VS Code extension. It can index and search repository context and, during an explicitly started meeting context, share the active file path and dirty state with the local agent.
+
+**Can I use Omi offline?** Local repository indexing and search work on-device. Transcription and AI analysis require separately installed local runtimes and models; optional backend features require the configured services.
+
+## Repository overview
+
+The pnpm workspace keeps the desktop app, web experience, API, local repository agent, VS Code extension, versioned contracts, and provider-neutral connector interfaces in independently deployable packages.
 
 ## Workspace layout
 
@@ -75,15 +129,17 @@ Repository indexing reports use the installation-authenticated `/api/v1/reposito
 
 ## Development checks
 
-- corepack pnpm typecheck
-- corepack pnpm test
-- corepack pnpm build
-- corepack pnpm format:check
-- git diff --check
+```console
+corepack pnpm typecheck
+corepack pnpm test
+corepack pnpm build
+corepack pnpm format:check
+git diff --check
+```
 
 See docs/architecture.md and docs/roadmap.md for system boundaries and the remaining product phases.
 
-# Multimodal context fusion
+## Multimodal context fusion
 
 `@omi/context-fusion` builds deterministic, local engineering context packages from a session's transcript and revisions, significant screenshots/OCR, IDE timeline events, and indexed repository evidence. Packages retain session-relative offsets, source references, confidence labels, and a source fingerprint. Proximity between a discussion and a screenshot or active file is marked as a candidate relationship; it is never treated as proof.
 
