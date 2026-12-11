@@ -257,6 +257,7 @@ function createWindow(): void {
       webviewTag: false,
     },
   });
+  if (process.platform !== "darwin") windowRef.removeMenu();
   windowRef.once("ready-to-show", () => windowRef?.show());
   windowRef.webContents.setWindowOpenHandler(({ url }) => {
     if (url.startsWith("https://")) void shell.openExternal(url);

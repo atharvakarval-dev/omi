@@ -2,6 +2,7 @@ export * from "./events";
 export * from "./health";
 export * from "./connectors";
 export * from "./repository";
+export * from "./repository-explorer";
 export * from "./intelligence";
 export * from "./timeline";
 export * from "./audio";

@@ -1,14 +1,9 @@
-import {
-  Children,
-  Suspense,
-  lazy,
-  useCallback,
-  useEffect,
-  useState,
-} from "react";
+import { Children, Suspense, lazy, useEffect, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import type { Readiness } from "@omi/contracts";
 import { DesktopControls } from "./DesktopControls";
+import { LiveOrb } from "./LiveOrb";
+import { SessionAction } from "./SessionAction";
 
 const IntelligencePanel = lazy(() =>
   import("./IntelligencePanel").then((module) => ({
@@ -52,21 +47,23 @@ export function App() {
   const [repositoryMessage, setRepositoryMessage] = useState<string>();
   const [title, setTitle] = useState("");
   const [busy, setBusy] = useState(false);
-  const [startDesktopSession, setStartDesktopSession] = useState<
-    (() => void) | undefined
-  >();
   const [desktopSummary, setDesktopSummary] = useState<{
+    agentState: string;
     modelCount: number;
     memoryGb: string;
     cpuThreads: number;
   }>();
-  const registerDesktopStart = useCallback(
-    (action: (() => void) | undefined) => {
-      setStartDesktopSession(() => action);
-    },
-    [],
-  );
-
+  const overviewRepositories = desktopMode
+    ? localRepositories.map((repo) => ({
+        id: repo.repositoryId,
+        name: repo.name,
+        detail: repo.rootPath,
+      }))
+    : repositories.map((repo) => ({
+        id: repo.id,
+        name: repo.name,
+        detail: repo.defaultBranch || "Branch not detected",
+      }));
   useEffect(() => {
     const handleShortcut = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
@@ -196,15 +193,18 @@ export function App() {
   return (
     <div className="shell">
       <aside className="rail" aria-label="Primary navigation">
-        <div className="brandRow">
-          <div className="brand" aria-hidden="true">
-            <span />
+        <button
+          className="brandRow"
+          type="button"
+          aria-label="Omi overview"
+          onClick={() => setActiveNav("Overview")}
+        >
+          <LiveOrb variant="custom" size={44} />
+          <div className="brandName">
+            <strong>Omi</strong>
+            <span>Engineering memory</span>
           </div>
-          <strong>Omi</strong>
-          <span className="brandChevron" aria-hidden="true">
-            ⌄
-          </span>
-        </div>
+        </button>
         <div className="navGroup">
           {navItems.map((item) => (
             <button
@@ -214,6 +214,7 @@ export function App() {
               }
               onClick={() => setActiveNav(item.label)}
               title={item.label}
+              aria-current={activeNav === item.label ? "page" : undefined}
             >
               <NavIcon name={item.icon} />
               <span>{item.label}</span>
@@ -221,20 +222,21 @@ export function App() {
           ))}
         </div>
         <div className="railBottom">
-          <div className="deviceState">
+          <div
+            className="deviceState"
+            data-connected={desktopMode || Boolean(token)}
+          >
             <i />
             <div>
               <strong>
                 {desktopMode
-                  ? "Local device online"
+                  ? "Local workspace"
                   : token
                     ? "Workspace connected"
                     : "Workspace not connected"}
               </strong>
               <span>
-                {desktopMode
-                  ? "Omi desktop agent · v0.6.0"
-                  : "Omi engineering memory"}
+                {desktopMode ? "Omi desktop" : "Omi engineering memory"}
               </span>
             </div>
             <span
@@ -257,15 +259,15 @@ export function App() {
             <button
               className="searchTrigger"
               onClick={() => setActiveNav("Search")}
+              aria-label="Search setup"
             >
               <NavIcon name="search" />
-              <span>Search...</span>
+              <span>Search setup</span>
               <kbd>Ctrl K</kbd>
             </button>
             <span className="privacyState">
               <NavIcon name="shield" />
               <span>Privacy: Local only</span>
-              <b>⌄</b>
             </span>
           </div>
         </header>
@@ -280,72 +282,35 @@ export function App() {
                     engineering meetings.
                   </p>
                 </div>
-                <button
-                  className="button primary startSessionButton"
-                  disabled={desktopMode && !startDesktopSession}
-                  onClick={() =>
-                    desktopMode
-                      ? startDesktopSession?.()
-                      : setActiveNav("Meetings")
-                  }
-                >
-                  <NavIcon name="play" />
-                  {desktopMode && !startDesktopSession
-                    ? "Session in progress"
-                    : "Start session"}
-                </button>
               </section>
               {desktopMode ? (
-                <DesktopControls
-                  onStartReady={registerDesktopStart}
-                  onStatusReady={setDesktopSummary}
-                />
-              ) : (
+                <DesktopControls onStatusReady={setDesktopSummary} />
+              ) : token ? (
                 <form className="panel overviewSession" onSubmit={startMeeting}>
-                  <div className="overviewSessionTitle">
-                    <strong>Start a meeting session</strong>
-                    <span>
-                      Record audio and optional screen activity. All processing
-                      and storage stay on this device.
-                    </span>
-                  </div>
-                  <div className="overviewSessionControls">
+                  <h2>New meeting</h2>
+                  <p>Use Omi desktop to capture audio or screen activity.</p>
+                  <div className="sessionForm">
+                    <label htmlFor="overview-meeting-title">
+                      Meeting title
+                    </label>
                     <input
+                      id="overview-meeting-title"
                       className="textInput"
                       value={title}
                       onChange={(event) => setTitle(event.target.value)}
                       placeholder="Engineering session"
-                      aria-label="Meeting title"
                       maxLength={240}
+                      required
                     />
-                    <div className="capturePill">
-                      <NavIcon name="mic" />
-                      <span>Microphone</span>
-                      <i>Off</i>
-                    </div>
-                    <div className="capturePill">
-                      <NavIcon name="volume" />
-                      <span>System audio</span>
-                      <i>Off</i>
-                    </div>
-                    <div className="capturePill">
-                      <NavIcon name="monitor" />
-                      <span>Screen capture</span>
-                      <i>Off</i>
-                    </div>
-                  </div>
-                  <div className="localProcessing">
-                    <span>
-                      <NavIcon name="laptop" />
-                      Local processing
-                    </span>
-                    <p>
-                      Audio, transcription, OCR and analysis run on this device.
-                    </p>
+                    <SessionAction
+                      type="submit"
+                      disabled={busy || !title.trim()}
+                    >
+                      {busy ? "Starting…" : "Start session"}
+                    </SessionAction>
                   </div>
                 </form>
-              )}
-              {!desktopMode && !token && (
+              ) : (
                 <ConnectCard
                   tokenDraft={tokenDraft}
                   setTokenDraft={setTokenDraft}
@@ -355,7 +320,9 @@ export function App() {
               <section className="overviewLower">
                 <article className="panel overviewMeetings">
                   <div className="overviewSectionHeader">
-                    <h2>Recent meetings</h2>
+                    <h2>
+                      {desktopMode ? "Workspace meetings" : "Recent meetings"}
+                    </h2>
                     <button
                       className="textButton"
                       onClick={() => setActiveNav("Meetings")}
@@ -365,11 +332,7 @@ export function App() {
                   </div>
                   <MeetingTable
                     meetings={meetings.slice(0, 5)}
-                    onEmptyAction={() =>
-                      desktopMode
-                        ? startDesktopSession?.()
-                        : setActiveNav("Meetings")
-                    }
+                    desktopMode={desktopMode}
                   />
                 </article>
                 <article className="panel overviewRepositories">
@@ -383,17 +346,15 @@ export function App() {
                       </p>
                     </div>
                   </div>
-                  {repositories.length ? (
+                  {overviewRepositories.length ? (
                     <DataList empty="">
                       <>
-                        {repositories.slice(0, 3).map((repo) => (
+                        {overviewRepositories.slice(0, 3).map((repo) => (
                           <div className="dataRow" key={repo.id}>
                             <span className="repoGlyph">R</span>
                             <div>
                               <strong>{repo.name}</strong>
-                              <span>
-                                {repo.defaultBranch || "Branch not detected"}
-                              </span>
+                              <span>{repo.detail}</span>
                             </div>
                           </div>
                         ))}
@@ -433,7 +394,14 @@ export function App() {
                       <>
                         <Service
                           label="Local agent"
-                          state="available"
+                          state={
+                            desktopSummary?.agentState === "ready"
+                              ? "ready"
+                              : !desktopSummary ||
+                                  desktopSummary.agentState === "starting"
+                                ? "starting"
+                                : "waiting"
+                          }
                           detail="Capture, processing and session store"
                         />
                         <Service
@@ -902,48 +870,54 @@ function MeetingList({
 
 function MeetingTable({
   meetings,
-  onEmptyAction,
+  desktopMode,
 }: {
   meetings: Meeting[];
-  onEmptyAction: () => void;
+  desktopMode: boolean;
 }) {
-  return (
-    <div className="meetingTable">
-      <div className="meetingTableHead">
-        <span>Title</span>
-        <span>Duration</span>
-        <span>Status</span>
-        <span>Date</span>
+  if (meetings.length === 0) {
+    return (
+      <div className="meetingTableEmpty">
+        <NavIcon name="calendar" />
+        <strong>No meetings yet</strong>
+        <span>
+          {desktopMode
+            ? "Desktop session activity appears in the capture panel."
+            : "Your meetings will appear here once you start one."}
+        </span>
       </div>
-      {meetings.length ? (
-        meetings.map((meeting) => (
-          <div className="meetingTableRow" key={meeting.id}>
-            <strong>{meeting.title}</strong>
-            <span>
+    );
+  }
+
+  return (
+    <table className="meetingTable" aria-label="Recent meetings">
+      <thead>
+        <tr>
+          <th scope="col">Title</th>
+          <th scope="col">Duration</th>
+          <th scope="col">Status</th>
+          <th scope="col">Date</th>
+        </tr>
+      </thead>
+      <tbody>
+        {meetings.map((meeting) => (
+          <tr key={meeting.id}>
+            <th scope="row">{meeting.title}</th>
+            <td>
               {meeting.endedAt
                 ? `${Math.max(1, Math.round((Date.parse(meeting.endedAt) - Date.parse(meeting.startedAt)) / 60000))} min`
                 : "—"}
-            </span>
-            <span className="meetingStatus">{meeting.status}</span>
-            <time dateTime={meeting.startedAt}>
-              {new Date(meeting.startedAt).toLocaleDateString()}
-            </time>
-          </div>
-        ))
-      ) : (
-        <div className="meetingTableEmpty">
-          <NavIcon name="calendar" />
-          <strong>No meetings yet</strong>
-          <span>
-            Start a session to capture your first engineering meeting.
-          </span>
-          <button className="button outlineAccent" onClick={onEmptyAction}>
-            <NavIcon name="play" />
-            Start a session
-          </button>
-        </div>
-      )}
-    </div>
+            </td>
+            <td className="meetingStatus">{meeting.status}</td>
+            <td>
+              <time dateTime={meeting.startedAt}>
+                {new Date(meeting.startedAt).toLocaleDateString()}
+              </time>
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
   );
 }
 
@@ -999,31 +973,6 @@ function NavIcon({ name }: { name: string }) {
       <>
         <path d="M12 3 20 6v5c0 5-3.4 8.5-8 10-4.6-1.5-8-5-8-10V6l8-3Z" />
         <path d="m9 12 2 2 4-4" />
-      </>
-    ),
-    play: <path d="m8 5 11 7-11 7V5Z" />,
-    mic: (
-      <>
-        <rect x="9" y="3" width="6" height="12" rx="3" />
-        <path d="M5 11a7 7 0 0 0 14 0M12 18v3m-4 0h8" />
-      </>
-    ),
-    volume: (
-      <>
-        <path d="M4 10v4h4l5 4V6l-5 4H4Z" />
-        <path d="M17 9a5 5 0 0 1 0 6m2-9a9 9 0 0 1 0 12" />
-      </>
-    ),
-    monitor: (
-      <>
-        <rect x="3" y="4" width="18" height="13" rx="2" />
-        <path d="M8 21h8m-4-4v4" />
-      </>
-    ),
-    laptop: (
-      <>
-        <rect x="5" y="4" width="14" height="11" rx="1" />
-        <path d="M2 19h20l-2-4H4l-2 4Z" />
       </>
     ),
     code: (

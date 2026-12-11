@@ -7,6 +7,7 @@ import type {
 import type { AutomaticScreenCaptureStatus } from "@omi/capture-sdk";
 import { AudioCapture, type AudioRef } from "./audio-capture";
 import { ContextFusionPanel } from "./ContextFusionPanel";
+import { SessionAction } from "./SessionAction";
 
 type DesktopSession = {
   readonly id: string;
@@ -22,11 +23,10 @@ type DesktopSource = {
 };
 
 export function DesktopControls({
-  onStartReady,
   onStatusReady,
 }: {
-  onStartReady?: (action: (() => void) | undefined) => void;
   onStatusReady?: (status: {
+    agentState: string;
     modelCount: number;
     memoryGb: string;
     cpuThreads: number;
@@ -35,6 +35,7 @@ export function DesktopControls({
   const desktop = window.omiDesktop;
   const [title, setTitle] = useState("Engineering session");
   const [session, setSession] = useState<DesktopSession | null>(null);
+  const [starting, setStarting] = useState(false);
   const [events, setEvents] = useState<readonly SessionTimelineEvent[]>([]);
   const [sources, setSources] = useState<readonly DesktopSource[]>([]);
   const [sourceId, setSourceId] = useState("");
@@ -98,7 +99,6 @@ export function DesktopControls({
   const [retentionDays, setRetentionDays] = useState(30);
   const audioCapture = useRef<AudioCapture | undefined>(undefined);
   const stopHandler = useRef<() => void>(() => undefined);
-  const beginHandler = useRef<() => Promise<void>>(async () => undefined);
   const selectedSession = useRef<DesktopSession | null>(null);
   selectedSession.current = session;
   const audioRefsRef = useRef<AudioRef[]>([]);
@@ -147,6 +147,7 @@ export function DesktopControls({
       const diskUsage = await desktop.getDiskUsage();
       setDiskBytes(diskUsage.bytes);
       onStatusReady?.({
+        agentState: status.agent.state,
         modelCount: status.models?.models.length ?? 0,
         memoryGb: (status.hardware.totalMemoryBytes / 1024 ** 3).toFixed(1),
         cpuThreads: status.hardware.logicalCores,
@@ -227,9 +228,10 @@ export function DesktopControls({
     return () => window.clearInterval(timer);
   }, [session?.id, session?.startedAt, session?.status]);
   const begin = async () => {
-    if (!desktop) return;
+    if (!desktop || starting || !title.trim()) return;
+    setStarting(true);
     try {
-      setSession(await desktop.startSession(title));
+      setSession(await desktop.startSession(title.trim()));
       audioRefsRef.current = [];
       setAudioRefs([]);
       setEvents([]);
@@ -244,18 +246,10 @@ export function DesktopControls({
       await refresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not start session.");
+    } finally {
+      setStarting(false);
     }
   };
-  beginHandler.current = begin;
-  useEffect(() => {
-    if (!onStartReady) return;
-    if (session?.status === "recording") {
-      onStartReady(undefined);
-      return;
-    }
-    onStartReady(() => void beginHandler.current());
-    return () => onStartReady(undefined);
-  }, [onStartReady, session?.status]);
   if (!desktop) return null;
   const stop = async () => {
     try {
@@ -464,10 +458,9 @@ export function DesktopControls({
     <section className="panel desktopPanel">
       <div className="panelHeader">
         <div>
-          <span className="kicker">
-            {session ? "SESSION IN PROGRESS" : "LOCAL CAPTURE"}
-          </span>
-          <h2>{session ? session.title : "Start a meeting session"}</h2>
+          <h2>
+            {session?.status === "recording" ? session.title : "New session"}
+          </h2>
         </div>
         <span className="stageTag readyTag">Agent {agentState}</span>
       </div>
@@ -475,38 +468,43 @@ export function DesktopControls({
         Record audio and optional screen activity. All processing and storage
         stay on this device.
       </p>
-      {!session ? (
-        <div className="formRow">
+      {session?.status !== "recording" ? (
+        <form
+          className="sessionForm"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void begin();
+          }}
+        >
+          <label htmlFor="desktop-session-title">Session title</label>
           <input
+            id="desktop-session-title"
             className="textInput"
             value={title}
             maxLength={120}
             onChange={(e) => setTitle(e.target.value)}
-            aria-label="Session title"
+            required
           />
-        </div>
+          <SessionAction type="submit" disabled={starting || !title.trim()}>
+            {starting ? "Starting…" : "Start session"}
+          </SessionAction>
+        </form>
       ) : (
+        <div className="activeSessionBar">
+          <span>Session in progress</span>
+          <SessionAction action="stop" onClick={() => void stop()}>
+            Stop session
+          </SessionAction>
+        </div>
+      )}
+      {session && (
         <details className="sessionDetails">
-          <summary>Capture settings and session activity</summary>
+          <summary>
+            {session.status === "recording"
+              ? "Capture settings and session activity"
+              : `Session activity · ${session.title}`}
+          </summary>
           <div className="sessionDetailsContent">
-            {session.status !== "recording" && (
-              <div className="formRow">
-                <input
-                  className="textInput"
-                  value={title}
-                  maxLength={120}
-                  onChange={(e) => setTitle(e.target.value)}
-                  aria-label="New session title"
-                />
-                <button
-                  className="button primary"
-                  disabled={!title.trim()}
-                  onClick={() => void begin()}
-                >
-                  Start another session
-                </button>
-              </div>
-            )}
             {session.status === "recording" && (
               <>
                 <div className="captureControls">
@@ -693,9 +691,6 @@ export function DesktopControls({
                       </button>
                     </>
                   )}
-                  <button className="button" onClick={() => void stop()}>
-                    Stop session
-                  </button>
                 </div>
                 <div className="desktopStatus">
                   <strong
