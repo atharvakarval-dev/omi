@@ -1,6 +1,6 @@
 import { Children, Suspense, lazy, useEffect, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
-import type { Readiness } from "@omi/contracts";
+import type { ExplorerEntry, ExplorerHit, Readiness } from "@omi/contracts";
 import { DesktopControls } from "./DesktopControls";
 import { LiveOrb } from "./LiveOrb";
 import { SessionAction } from "./SessionAction";
@@ -12,11 +12,15 @@ const IntelligencePanel = lazy(() =>
 );
 import {
   createMeeting,
+  getExplorerDirectory,
+  getExplorerDiff,
   getInstallationToken,
   getReadiness,
   listMeetings,
   listRepositories,
+  openExplorerFile,
   saveInstallationToken,
+  searchExplorer,
   stopMeeting,
   type Meeting,
   type LocalRepository,
@@ -648,46 +652,27 @@ export function App() {
                     Refresh
                   </button>
                 </div>
-                <DataList
-                  empty={
-                    desktopMode
-                      ? "No folders connected yet. Choose your project folder to get started."
-                      : "Connect a repository from VS Code to see it here."
-                  }
-                >
-                  {desktopMode
-                    ? localRepositories.map((repo) => (
-                        <div
-                          className="dataRow localRepositoryRow"
-                          key={repo.repositoryId}
-                        >
-                          <span className="repoGlyph">R</span>
-                          <div>
-                            <strong>{repo.name}</strong>
-                            <span title={repo.rootPath}>{repo.rootPath}</span>
-                            <span>
-                              {repo.stats?.fileCount ?? 0} files ·{" "}
-                              {repo.stats?.symbolCount ?? 0} symbols
-                              {repo.frameworks.length
-                                ? " · " + repo.frameworks.join(", ")
-                                : ""}
-                            </span>
-                          </div>
+                {desktopMode ? (
+                  <RepositoryExplorer
+                    repositories={localRepositories}
+                    onRefresh={() => void refreshWorkspace()}
+                  />
+                ) : (
+                  <DataList empty="Connect a repository from VS Code to see it here.">
+                    {repositories.map((repo) => (
+                      <div className="dataRow" key={repo.id}>
+                        <span className="repoGlyph">R</span>
+                        <div>
+                          <strong>{repo.name}</strong>
+                          <span>
+                            {repo.defaultBranch || "Branch not detected"}
+                            {repo.remoteUrl ? "  " + repo.remoteUrl : ""}
+                          </span>
                         </div>
-                      ))
-                    : repositories.map((repo) => (
-                        <div className="dataRow" key={repo.id}>
-                          <span className="repoGlyph">R</span>
-                          <div>
-                            <strong>{repo.name}</strong>
-                            <span>
-                              {repo.defaultBranch || "Branch not detected"}
-                              {repo.remoteUrl ? "  " + repo.remoteUrl : ""}
-                            </span>
-                          </div>
-                        </div>
-                      ))}
-                </DataList>
+                      </div>
+                    ))}
+                  </DataList>
+                )}
               </article>
             </section>
           )}
@@ -918,6 +903,266 @@ function MeetingTable({
         ))}
       </tbody>
     </table>
+  );
+}
+
+function RepositoryExplorer({
+  repositories,
+  onRefresh,
+}: {
+  repositories: LocalRepository[];
+  onRefresh: () => void;
+}) {
+  const [selectedId, setSelectedId] = useState(
+    repositories[0]?.repositoryId ?? "",
+  );
+  const [query, setQuery] = useState("");
+  const [searchKind, setSearchKind] = useState<"file" | "symbol">("file");
+  const [expanded, setExpanded] = useState<Set<string>>(new Set([""]));
+  const [directories, setDirectories] = useState<
+    Record<string, ExplorerEntry[]>
+  >({});
+  const [hits, setHits] = useState<ExplorerHit[]>([]);
+  const [diff, setDiff] = useState<{ path: string; patch: string }>();
+  const [error, setError] = useState<string>();
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (!repositories.some((repo) => repo.repositoryId === selectedId)) {
+      setSelectedId(repositories[0]?.repositoryId ?? "");
+      setDirectories({});
+      setExpanded(new Set([""]));
+    }
+  }, [repositories, selectedId]);
+
+  useEffect(() => {
+    if (!selectedId) return;
+    let cancelled = false;
+    setLoading(true);
+    getExplorerDirectory(selectedId, "")
+      .then((directory) => {
+        if (!cancelled) setDirectories({ "": directory.entries });
+      })
+      .catch((err) => {
+        if (!cancelled)
+          setError(
+            err instanceof Error ? err.message : "Could not read repository.",
+          );
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedId]);
+
+  const toggleDirectory = async (path: string) => {
+    if (expanded.has(path)) {
+      setExpanded((current) => {
+        const next = new Set(current);
+        next.delete(path);
+        return next;
+      });
+      return;
+    }
+    setExpanded((current) => new Set(current).add(path));
+    if (!directories[path]) {
+      try {
+        const directory = await getExplorerDirectory(selectedId, path);
+        setDirectories((current) => ({
+          ...current,
+          [path]: directory.entries,
+        }));
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Could not read folder.");
+      }
+    }
+  };
+
+  const runSearch = async () => {
+    if (!selectedId || !query.trim()) {
+      setHits([]);
+      return;
+    }
+    try {
+      setHits(
+        (await searchExplorer(selectedId, query.trim(), searchKind)).hits,
+      );
+      setError(undefined);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Search failed.");
+    }
+  };
+
+  const openFile = async (path: string, line?: number) => {
+    try {
+      await openExplorerFile(selectedId, path, line);
+      setError(undefined);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not open file.");
+    }
+  };
+
+  const showDiff = async (path: string) => {
+    try {
+      setDiff({ path, patch: (await getExplorerDiff(selectedId, path)).patch });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not read diff.");
+    }
+  };
+
+  const renderDirectory = (path: string, depth = 0): ReactNode => (
+    <div role="tree" aria-label="Repository files">
+      {(directories[path] ?? []).map((entry) => {
+        const entryName = entry.path.split("/").pop() ?? entry.path;
+        const isExpanded = expanded.has(entry.path);
+        return (
+          <div key={entry.path}>
+            <button
+              type="button"
+              className="explorerRow"
+              style={{ paddingLeft: 8 + depth * 16 }}
+              onClick={() =>
+                entry.kind === "directory"
+                  ? void toggleDirectory(entry.path)
+                  : void openFile(entry.path)
+              }
+              onContextMenu={(event) => {
+                event.preventDefault();
+                if (entry.kind === "file" && entry.gitStatus)
+                  void showDiff(entry.path);
+              }}
+            >
+              <span
+                className={
+                  entry.kind === "directory" ? "folderGlyph" : "fileGlyph"
+                }
+              >
+                {entry.kind === "directory" ? (isExpanded ? "▾" : "▸") : "·"}
+              </span>
+              <span>{entryName}</span>
+              {entry.indexed && <span className="indexedDot" title="Indexed" />}
+              {entry.gitStatus && (
+                <span className={`gitStatus ${entry.gitStatus}`}>
+                  {entry.gitStatus === "untracked"
+                    ? "U"
+                    : entry.gitStatus[0]?.toUpperCase()}
+                </span>
+              )}
+            </button>
+            {entry.kind === "directory" &&
+              isExpanded &&
+              renderDirectory(entry.path, depth + 1)}
+          </div>
+        );
+      })}
+    </div>
+  );
+
+  if (!repositories.length) {
+    return (
+      <div className="repositoryEmpty">
+        <strong>No repositories connected</strong>
+        <span>Add a project folder to inspect indexed files.</span>
+      </div>
+    );
+  }
+
+  return (
+    <div className="repositoryExplorer">
+      <div className="explorerToolbar">
+        <label>
+          <span>Repository</span>
+          <select
+            value={selectedId}
+            onChange={(event) => {
+              setSelectedId(event.target.value);
+              setDirectories({});
+              setExpanded(new Set([""]));
+              setHits([]);
+              setDiff(undefined);
+            }}
+          >
+            {repositories.map((repo) => (
+              <option key={repo.repositoryId} value={repo.repositoryId}>
+                {repo.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="explorerSearch">
+          <input
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") void runSearch();
+            }}
+            placeholder="Search files or symbols"
+          />
+        </label>
+        <select
+          aria-label="Search kind"
+          value={searchKind}
+          onChange={(event) =>
+            setSearchKind(event.target.value as "file" | "symbol")
+          }
+        >
+          <option value="file">Files</option>
+          <option value="symbol">Symbols</option>
+        </select>
+        <button className="refresh" type="button" onClick={onRefresh}>
+          Refresh
+        </button>
+      </div>
+      {error && <div className="notice repositoryError">{error}</div>}
+      <div className="explorerLayout">
+        <div className="explorerTree" aria-busy={loading}>
+          {renderDirectory("")}
+        </div>
+        <div className="explorerDetails">
+          {hits.length > 0 ? (
+            <>
+              <h3>Search results</h3>
+              {hits.map((hit) => (
+                <button
+                  type="button"
+                  className="searchHit"
+                  key={`${hit.path}:${hit.line ?? ""}:${hit.symbol ?? ""}`}
+                  onClick={() => void openFile(hit.path, hit.line ?? undefined)}
+                >
+                  <strong>{hit.symbol ?? hit.path}</strong>
+                  <span>
+                    {hit.path}
+                    {hit.line ? `:${hit.line}` : ""}
+                  </span>
+                </button>
+              ))}
+            </>
+          ) : diff ? (
+            <>
+              <div className="diffHeader">
+                <h3>{diff.path}</h3>
+                <button type="button" onClick={() => setDiff(undefined)}>
+                  Close
+                </button>
+              </div>
+              <pre className="diffView">
+                {diff.patch || "No working-tree diff."}
+              </pre>
+            </>
+          ) : (
+            <div className="explorerDetailEmpty">
+              <strong>Inspect repository context</strong>
+              <span>
+                Select a file to open it in VS Code. Search files or symbols to
+                jump directly to source.
+              </span>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
   );
 }
 

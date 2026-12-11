@@ -29,6 +29,165 @@ body {
   color: var(--color-void);
 }
 
+.repositoryExplorer {
+  display: grid;
+  gap: 12px;
+}
+.explorerToolbar {
+  display: flex;
+  align-items: end;
+  gap: 8px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--color-graphite);
+}
+.explorerToolbar label,
+.explorerToolbar select,
+.explorerToolbar input {
+  font: inherit;
+}
+.explorerToolbar label {
+  display: grid;
+  gap: 5px;
+  color: var(--color-fog);
+  font-size: 11px;
+}
+.explorerToolbar select,
+.explorerToolbar input {
+  height: 36px;
+  border: 1px solid var(--color-graphite);
+  border-radius: 8px;
+  background: var(--color-void);
+  color: var(--color-bone);
+}
+.explorerSearch {
+  flex: 1;
+}
+.explorerSearch input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0 10px;
+}
+.explorerLayout {
+  display: grid;
+  grid-template-columns: minmax(220px, 38%) minmax(0, 1fr);
+  min-height: 420px;
+  border: 1px solid var(--color-graphite);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.explorerTree {
+  overflow: auto;
+  max-height: 620px;
+  border-right: 1px solid var(--color-graphite);
+  background: #18191f;
+}
+.explorerRow {
+  display: flex;
+  width: 100%;
+  min-height: 32px;
+  align-items: center;
+  gap: 7px;
+  border: 0;
+  background: transparent;
+  color: var(--color-mist);
+  text-align: left;
+  cursor: pointer;
+}
+.explorerRow:hover {
+  background: var(--color-obididian, var(--color-obsidian));
+}
+.folderGlyph,
+.fileGlyph {
+  width: 12px;
+  color: var(--color-fog);
+  text-align: center;
+}
+.indexedDot {
+  width: 6px;
+  height: 6px;
+  margin-left: auto;
+  border-radius: 50%;
+  background: var(--color-pulse-green);
+}
+.gitStatus {
+  min-width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  background: var(--color-graphite);
+  color: var(--color-bone);
+  font-size: 10px;
+  line-height: 18px;
+  text-align: center;
+}
+.gitStatus.modified,
+.gitStatus.deleted,
+.gitStatus.conflict {
+  background: #553a37;
+  color: #ffc0b2;
+}
+.explorerDetails {
+  min-width: 0;
+  padding: 14px;
+  background: #1b1c22;
+  overflow: auto;
+}
+.searchHit,
+.explorerDetailEmpty {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  padding: 10px;
+  border: 0;
+  border-bottom: 1px solid var(--color-graphite);
+  background: transparent;
+  color: var(--color-mist);
+  text-align: left;
+}
+.searchHit:hover {
+  background: var(--color-obsidian);
+}
+.searchHit span,
+.explorerDetailEmpty span {
+  color: var(--color-fog);
+  font-size: 12px;
+}
+.explorerDetailEmpty {
+  height: 100%;
+  place-content: center;
+  text-align: center;
+}
+.diffHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.diffHeader h3 {
+  margin: 0;
+}
+.diffView {
+  max-height: 520px;
+  overflow: auto;
+  border-radius: 8px;
+  background: var(--color-void);
+  padding: 12px;
+  color: var(--color-mist);
+  font-size: 12px;
+}
+.repositoryError {
+  margin: 0;
+}
+.repositoryEmpty {
+  display: grid;
+  place-content: center;
+  min-height: 300px;
+  color: var(--color-fog);
+  text-align: center;
+}
+.repositoryEmpty strong {
+  color: var(--color-bone);
+  margin-bottom: 6px;
+}
+
 .shell {
   grid-template-columns: 214px minmax(0, 1fr);
 }

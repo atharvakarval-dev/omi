@@ -56,6 +56,8 @@ Engineering decisions often get separated from the code they affect. Omi is a lo
 
 The pnpm workspace keeps the desktop app, web experience, API, local repository agent, VS Code extension, versioned contracts, and provider-neutral connector interfaces in independently deployable packages.
 
+The desktop repository workspace exposes lazy directory browsing, file and symbol search, indexed-state indicators, Git working-tree indicators, Git diff viewing, and verified open-in-VS-Code actions. Repository contents remain local and directory/file responses are resolved only inside the registered repository root.
+
 ## Workspace layout
 
 - apps/frontend: React web experience.

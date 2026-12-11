@@ -27,6 +27,11 @@ interface DesktopCaptureSource {
 interface OmiDesktopBridge {
   getLocalRepositories(): Promise<LocalRepository[]>;
   addRepository(): Promise<LocalRepository | null>;
+  openExplorerFile(
+    repositoryId: string,
+    path: string,
+    line?: number,
+  ): Promise<boolean>;
   getStatus(): Promise<{
     agent: { state: string };
     session: DesktopSessionInfo | null;

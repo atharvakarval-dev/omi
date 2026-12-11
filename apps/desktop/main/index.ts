@@ -945,6 +945,28 @@ function registerHandlers(dataDirectory: string): void {
     );
   });
   ipcMain.handle(
+    "desktop:open-explorer-file",
+    async (_event, repositoryId: unknown, path: unknown, line: unknown) => {
+      if (typeof repositoryId !== "string" || typeof path !== "string")
+        throw new Error("Invalid repository file reference.");
+      const result = (await agentRequest(
+        `/api/v1/repositories/${encodeURIComponent(repositoryId)}/explorer/file`,
+        "POST",
+        {
+          schemaVersion: "1.0",
+          repositoryId,
+          path,
+          ...(typeof line === "number" ? { line } : {}),
+        },
+      )) as { path?: unknown };
+      if (typeof result.path !== "string")
+        throw new Error("The repository file is unavailable.");
+      const error = await shell.openPath(result.path);
+      if (error) throw new Error(error);
+      return true;
+    },
+  );
+  ipcMain.handle(
     "desktop:open-visual-match",
     async (_event, value: unknown) => {
       const parsed = VisualRepositoryMatchSchema.safeParse(value);

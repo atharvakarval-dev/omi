@@ -11,6 +11,8 @@ import type {
 const desktopApi = {
   getLocalRepositories: () => ipcRenderer.invoke("desktop:local-repositories"),
   addRepository: () => ipcRenderer.invoke("desktop:add-repository"),
+  openExplorerFile: (repositoryId: string, path: string, line?: number) =>
+    ipcRenderer.invoke("desktop:open-explorer-file", repositoryId, path, line),
   getStatus: () => ipcRenderer.invoke("desktop:status"),
   getAgentConnection: () => ipcRenderer.invoke("desktop:agent-connection"),
   startSession: (title: string) =>

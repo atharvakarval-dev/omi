@@ -6,8 +6,17 @@ import {
 } from "node:http";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import { lstat, mkdir, readFile, writeFile } from "node:fs/promises";
-import { dirname, isAbsolute, resolve } from "node:path";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import {
+  lstat,
+  mkdir,
+  readdir,
+  readFile,
+  realpath,
+  writeFile,
+} from "node:fs/promises";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { defaultRepositoryDatabasePath } from "@omi/repository-engine";
 import {
   DiscussionAnalysisRequestSchema,
@@ -15,6 +24,10 @@ import {
   SessionTimelineEventSchema,
   TranscriptionJobCreateSchema,
   VisualEvidenceSchema,
+  ExplorerDirectoryRequestSchema,
+  ExplorerSearchRequestSchema,
+  ExplorerFileRequestSchema,
+  ExplorerDiffSchema,
 } from "@omi/contracts";
 import { retrieveTemporalEvidence } from "@omi/context-engine";
 import { createIntelligenceRuntime } from "./intelligence";
@@ -22,6 +35,19 @@ import { resolveSnapshotFile } from "./visual-mapping";
 
 const MAX_BODY_BYTES = 64 * 1024;
 const DEFAULT_ORIGINS = ["http://127.0.0.1:5173", "http://localhost:5173"];
+const execFileAsync = promisify(execFile);
+
+function isPathInside(root: string, candidate: string): boolean {
+  const normalizedRoot = resolve(root);
+  const normalizedCandidate = resolve(candidate);
+  const prefix = normalizedRoot.endsWith(sep)
+    ? normalizedRoot
+    : normalizedRoot + sep;
+  return (
+    normalizedCandidate === normalizedRoot ||
+    normalizedCandidate.startsWith(prefix)
+  );
+}
 export interface LocalAgentServerOptions {
   readonly port?: number;
   readonly token?: string;
@@ -517,6 +543,277 @@ export async function startLocalAgentServer(
               ? error.message.slice(0, 500)
               : "Indexed file is unavailable.",
         });
+      }
+      return;
+    }
+    const explorerDirectory =
+      /^\/api\/v1\/repositories\/([0-9a-f-]{36})\/explorer\/directory$/i.exec(
+        url.pathname,
+      );
+    if (explorerDirectory && request.method === "POST") {
+      const parsed = ExplorerDirectoryRequestSchema.safeParse(
+        await readJson(request),
+      );
+      if (
+        !parsed.success ||
+        parsed.data.repositoryId !== explorerDirectory[1]
+      ) {
+        respond(response, 400, {
+          error: "Invalid repository explorer request.",
+        });
+        return;
+      }
+      const database = runtime.repositories.getDatabase();
+      const repository = database.getRepository(parsed.data.repositoryId);
+      if (!repository) {
+        respond(response, 404, { error: "Repository not found." });
+        return;
+      }
+      const directory = resolve(
+        repository.rootPath,
+        ...parsed.data.path.split("/").filter(Boolean),
+      );
+      if (!isPathInside(repository.rootPath, directory)) {
+        respond(response, 403, { error: "Path escapes the repository root." });
+        return;
+      }
+      const stat = await lstat(directory);
+      if (!stat.isDirectory()) {
+        respond(response, 400, { error: "Explorer path is not a directory." });
+        return;
+      }
+      const realDirectory = await realpath(directory);
+      if (!isPathInside(await realpath(repository.rootPath), realDirectory)) {
+        respond(response, 403, { error: "Path escapes the repository root." });
+        return;
+      }
+      const internalId = database.getInternalRepositoryId(
+        repository.repositoryId,
+      );
+      const indexed = new Set(
+        internalId
+          ? database
+              .getLatestFiles(internalId)
+              .map((file) => file.relativePath.replace(/\\/g, "/"))
+          : [],
+      );
+      const gitStatus = new Map<
+        string,
+        "modified" | "added" | "untracked" | "conflict" | "deleted"
+      >();
+      let gitAvailable = false;
+      try {
+        const result = await execFileAsync(
+          "git",
+          ["-C", repository.rootPath, "--no-pager", "status", "--porcelain=v1"],
+          {
+            encoding: "utf8",
+            windowsHide: true,
+            timeout: 10_000,
+          },
+        );
+        gitAvailable = true;
+        for (const line of result.stdout.split(/\r?\n/).filter(Boolean)) {
+          const code = line.slice(0, 2);
+          const path = line.slice(3).replace(/\\/g, "/");
+          const status = code.includes("U")
+            ? "conflict"
+            : code.includes("D")
+              ? "deleted"
+              : code.includes("?")
+                ? "untracked"
+                : code.includes("A")
+                  ? "added"
+                  : code.includes("M") || code.includes("T")
+                    ? "modified"
+                    : code.trim()
+                      ? "modified"
+                      : null;
+          if (status) gitStatus.set(path, status);
+        }
+      } catch {
+        gitAvailable = false;
+      }
+      const entries = (await readdir(directory, { withFileTypes: true }))
+        .filter(
+          (entry) => entry.name !== ".git" && entry.name !== "node_modules",
+        )
+        .sort((a, b) => {
+          if (a.isDirectory() !== b.isDirectory())
+            return a.isDirectory() ? -1 : 1;
+          return a.name.localeCompare(b.name);
+        });
+      const sliced = entries.slice(
+        parsed.data.offset,
+        parsed.data.offset + 100,
+      );
+      const result = sliced.map((entry) => {
+        const path = relative(
+          repository.rootPath,
+          join(directory, entry.name),
+        ).replace(/\\/g, "/");
+        return {
+          path,
+          kind: entry.isDirectory()
+            ? ("directory" as const)
+            : ("file" as const),
+          indexed:
+            indexed.has(path) ||
+            [...indexed].some((file) => file.startsWith(path + "/")),
+          gitStatus: gitStatus.has(path)
+            ? gitStatus.get(path)
+            : entry.isDirectory()
+              ? null
+              : null,
+          proposalId: null,
+        };
+      });
+      respond(response, 200, {
+        schemaVersion: "1.0",
+        entries: result,
+        nextOffset:
+          parsed.data.offset + result.length < entries.length
+            ? parsed.data.offset + result.length
+            : null,
+        gitAvailable,
+      });
+      return;
+    }
+    const explorerSearch =
+      /^\/api\/v1\/repositories\/([0-9a-f-]{36})\/explorer\/search$/i.exec(
+        url.pathname,
+      );
+    if (explorerSearch && request.method === "POST") {
+      const parsed = ExplorerSearchRequestSchema.safeParse(
+        await readJson(request),
+      );
+      if (!parsed.success || parsed.data.repositoryId !== explorerSearch[1]) {
+        respond(response, 400, { error: "Invalid repository search request." });
+        return;
+      }
+      const database = runtime.repositories.getDatabase();
+      const repository = database.getRepository(parsed.data.repositoryId);
+      if (!repository) {
+        respond(response, 404, { error: "Repository not found." });
+        return;
+      }
+      const internalId = database.getInternalRepositoryId(
+        repository.repositoryId,
+      );
+      const snapshotId = internalId
+        ? database.getLatestSnapshotId(internalId)
+        : undefined;
+      const query = parsed.data.query.toLowerCase();
+      const hits: Array<{
+        path: string;
+        symbol: string | null;
+        line: number | null;
+      }> = [];
+      if (parsed.data.kind === "file" && internalId && snapshotId) {
+        for (const file of database.getLatestFiles(internalId)) {
+          if (file.relativePath.toLowerCase().includes(query))
+            hits.push({ path: file.relativePath, symbol: null, line: null });
+          if (hits.length >= 100) break;
+        }
+      } else if (internalId && snapshotId) {
+        const rows = database
+          .getDb()
+          .prepare(
+            "SELECT sf.relative_path AS path,sv.name AS symbol,sv.start_line AS line FROM snapshot_files sf JOIN file_versions fv ON fv.id=sf.file_version_id JOIN symbol_versions sv ON sv.file_version_id=fv.id WHERE sf.snapshot_id=? AND lower(sv.name) LIKE ? LIMIT 100",
+          )
+          .all(snapshotId, "%" + query + "%") as Array<{
+          path: string;
+          symbol: string;
+          line: number;
+        }>;
+        for (const row of rows)
+          hits.push({ path: row.path, symbol: row.symbol, line: row.line });
+      }
+      respond(response, 200, {
+        schemaVersion: "1.0",
+        snapshotId: snapshotId ?? null,
+        hits,
+        hasMore: false,
+      });
+      return;
+    }
+    const explorerFile =
+      /^\/api\/v1\/repositories\/([0-9a-f-]{36})\/explorer\/file$/i.exec(
+        url.pathname,
+      );
+    if (explorerFile && request.method === "POST") {
+      const parsed = ExplorerFileRequestSchema.safeParse(
+        await readJson(request),
+      );
+      if (!parsed.success || parsed.data.repositoryId !== explorerFile[1]) {
+        respond(response, 400, { error: "Invalid indexed file request." });
+        return;
+      }
+      const database = runtime.repositories.getDatabase();
+      const repository = database.getRepository(parsed.data.repositoryId);
+      if (!repository) {
+        respond(response, 404, { error: "Repository not found." });
+        return;
+      }
+      const file = resolve(repository.rootPath, ...parsed.data.path.split("/"));
+      if (!isPathInside(repository.rootPath, file)) {
+        respond(response, 403, { error: "Path escapes the repository root." });
+        return;
+      }
+      const realRoot = await realpath(repository.rootPath);
+      const realFile = await realpath(file);
+      if (!isPathInside(realRoot, realFile)) {
+        respond(response, 403, {
+          error: "Symlink escapes the repository root.",
+        });
+        return;
+      }
+      respond(response, 200, { schemaVersion: "1.0", path: realFile });
+      return;
+    }
+    const explorerDiff =
+      /^\/api\/v1\/repositories\/([0-9a-f-]{36})\/explorer\/diff$/i.exec(
+        url.pathname,
+      );
+    if (explorerDiff && request.method === "POST") {
+      const parsed = ExplorerFileRequestSchema.safeParse(
+        await readJson(request),
+      );
+      if (!parsed.success || parsed.data.repositoryId !== explorerDiff[1]) {
+        respond(response, 400, { error: "Invalid repository diff request." });
+        return;
+      }
+      const database = runtime.repositories.getDatabase();
+      const repository = database.getRepository(parsed.data.repositoryId);
+      if (!repository) {
+        respond(response, 404, { error: "Repository not found." });
+        return;
+      }
+      try {
+        const result = await execFileAsync(
+          "git",
+          [
+            "-C",
+            repository.rootPath,
+            "--no-pager",
+            "diff",
+            "--",
+            parsed.data.path,
+          ],
+          {
+            encoding: "utf8",
+            windowsHide: true,
+            timeout: 10_000,
+            maxBuffer: 512 * 1024,
+          },
+        );
+        const patch = ExplorerDiffSchema.parse({
+          schemaVersion: "1.0",
+          patch: result.stdout.slice(0, 131072),
+        });
+        respond(response, 200, patch);
+      } catch {
+        respond(response, 200, { schemaVersion: "1.0", patch: "" });
       }
       return;
     }

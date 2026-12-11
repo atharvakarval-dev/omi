@@ -1,6 +1,9 @@
 import {
   IntelligenceJobSchema,
   ReadinessSchema,
+  type ExplorerDirectory,
+  type ExplorerSearch,
+  type ExplorerDiff,
   type DiscussionAnalysisRequest,
   type IntelligenceJob,
   type Readiness,
@@ -128,6 +131,50 @@ export async function getLocalRepositories(): Promise<LocalRepository[]> {
       "/api/v1/repositories",
     )
   ).repositories;
+}
+export async function getExplorerDirectory(
+  repositoryId: string,
+  path = "",
+  offset = 0,
+): Promise<ExplorerDirectory> {
+  return localAgentRequest(
+    `/api/v1/repositories/${encodeURIComponent(repositoryId)}/explorer/directory`,
+    "POST",
+    { schemaVersion: "1.0", repositoryId, path, offset },
+  );
+}
+export async function searchExplorer(
+  repositoryId: string,
+  query: string,
+  kind: "file" | "symbol",
+): Promise<ExplorerSearch> {
+  return localAgentRequest(
+    `/api/v1/repositories/${encodeURIComponent(repositoryId)}/explorer/search`,
+    "POST",
+    { schemaVersion: "1.0", repositoryId, query, kind },
+  );
+}
+export async function openExplorerFile(
+  repositoryId: string,
+  path: string,
+  line?: number,
+): Promise<void> {
+  await localAgentRequest(
+    `/api/v1/repositories/${encodeURIComponent(repositoryId)}/explorer/file`,
+    "POST",
+    { schemaVersion: "1.0", repositoryId, path, ...(line ? { line } : {}) },
+  );
+  await window.omiDesktop?.openExplorerFile?.(repositoryId, path, line);
+}
+export async function getExplorerDiff(
+  repositoryId: string,
+  path: string,
+): Promise<ExplorerDiff> {
+  return localAgentRequest(
+    `/api/v1/repositories/${encodeURIComponent(repositoryId)}/explorer/diff`,
+    "POST",
+    { schemaVersion: "1.0", repositoryId, path },
+  );
 }
 export async function submitDiscussionAnalysis(
   input: DiscussionAnalysisRequest,

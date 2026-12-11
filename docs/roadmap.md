@@ -11,4 +11,6 @@
 
 Milestone 6 is implemented as a local prototype. It still needs validation on real microphone/loopback devices, with the packaged Tesseract runtime and language data, and on Windows ARM64. The significance weights are initial heuristics, not calibrated against representative meeting recordings. Repository matches are evidence candidates and must remain labeled inferred until the actual relationship can be statically verified.
 
+Repository workspace milestone progress: the desktop app now provides a real local repository explorer with lazy directories, file/symbol search, indexed and Git-status indicators, diff inspection, and VS Code opening. Autonomous execution, remote approvals, Pi integration, and WhatsApp connectors remain separate follow-up milestones.
+
 This initial foundation establishes shared contracts, connector interfaces, and separate frontend/backend applications. Cloud credentials and external providers are configured only after their owners and policies are selected.
