@@ -2,6 +2,8 @@
   "name": "@omi/desktop",
   "version": "0.1.0",
   "private": true,
+  "description": "Omi local-first engineering memory desktop app",
+  "author": "Omi",
   "type": "module",
   "main": "dist/main/index.js",
   "scripts": {
@@ -51,6 +53,7 @@
       }
     ],
     "win": {
+      "icon": "build/omi.ico",
       "target": [
         "nsis"
       ]
