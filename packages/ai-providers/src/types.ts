@@ -46,6 +46,33 @@ export interface InferenceProvider {
   unload(modelId?: string, signal?: AbortSignal): Promise<void>;
 }
 
+export interface AgentToolCall {
+  readonly id: string;
+  readonly name: string;
+  readonly arguments: Readonly<Record<string, unknown>>;
+}
+export interface AgentToolDefinition {
+  readonly name: string;
+  readonly description: string;
+  readonly inputSchema: Readonly<Record<string, unknown>>;
+}
+export interface AgentGenerationRequest {
+  readonly modelId: string;
+  readonly system: string;
+  readonly prompt: string;
+  readonly tools: readonly AgentToolDefinition[];
+  readonly contextTokens: number;
+  readonly temperature?: number;
+  readonly signal?: AbortSignal;
+}
+export interface AgentGenerationResult {
+  readonly text: string;
+  readonly toolCalls: readonly AgentToolCall[];
+  readonly modelId: string;
+  readonly local: boolean;
+  readonly durationMs: number;
+}
+
 export function isLoopbackHost(hostname: string): boolean {
   return ["localhost", "127.0.0.1", "::1", "[::1]"].includes(
     hostname.toLowerCase(),

@@ -5,6 +5,8 @@ import type {
   InferenceProvider,
   ModelDescriptor,
   ProviderHealth,
+  AgentGenerationRequest,
+  AgentGenerationResult,
 } from "./types";
 import { assertLocalEndpoint, isLoopbackHost, withTimeout } from "./types";
 
@@ -37,6 +39,28 @@ const OllamaResponseSchema = z.object({
 const OllamaResponseChunkSchema = OllamaResponseSchema.extend({
   done: z.boolean().optional(),
   eval_duration: z.number().optional(),
+});
+
+const OllamaChatResponseSchema = z.object({
+  model: z.string().optional(),
+  message: z
+    .object({
+      content: z.string().optional(),
+      tool_calls: z
+        .array(
+          z.object({
+            function: z.object({
+              name: z.string(),
+              arguments: z.union([
+                z.string(),
+                z.record(z.string(), z.unknown()),
+              ]),
+            }),
+          }),
+        )
+        .optional(),
+    })
+    .optional(),
 });
 
 export interface OllamaProviderOptions {
@@ -214,6 +238,62 @@ export class OllamaProvider implements InferenceProvider {
           ? output.eval_count / (output.eval_duration / 1_000_000_000)
           : undefined,
       local: this.local,
+    };
+  }
+
+  async generateAgent(
+    request: AgentGenerationRequest,
+  ): Promise<AgentGenerationResult> {
+    const started = Date.now();
+    const response = await this.request(this.url("/api/chat"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: request.modelId,
+        messages: [
+          { role: "system", content: request.system },
+          { role: "user", content: request.prompt },
+        ],
+        tools: request.tools.map((tool) => ({
+          type: "function",
+          function: {
+            name: tool.name,
+            description: tool.description,
+            parameters: tool.inputSchema,
+          },
+        })),
+        stream: false,
+        options: {
+          num_ctx: request.contextTokens,
+          temperature: request.temperature ?? 0.1,
+          ...(this.cpuOnly ? { num_gpu: 0 } : {}),
+        },
+      }),
+      signal: withTimeout(request.signal, this.timeoutMs),
+    });
+    if (!response.ok)
+      throw new Error(`Ollama agent generation failed (${response.status}).`);
+    const result = OllamaChatResponseSchema.parse(await response.json());
+    const toolCalls = (result.message?.tool_calls ?? []).map((call, index) => {
+      const argumentsValue =
+        typeof call.function.arguments === "string"
+          ? JSON.parse(call.function.arguments)
+          : call.function.arguments;
+      return {
+        id: `${request.modelId}-${index + 1}-${Date.now()}`,
+        name: call.function.name,
+        arguments:
+          argumentsValue && typeof argumentsValue === "object"
+            ? argumentsValue
+            : {},
+      };
+    });
+    return {
+      text: result.message?.content ?? "",
+      toolCalls,
+      modelId: result.model ?? request.modelId,
+      local: this.local,
+      durationMs: Date.now() - started,
     };
   }
 

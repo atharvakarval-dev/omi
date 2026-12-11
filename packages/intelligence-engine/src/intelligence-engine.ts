@@ -17,6 +17,7 @@ import {
   requiredAvailableMemory,
   ResourceScheduler,
   selectModel,
+  selectModelForTask,
 } from "@omi/model-runtime";
 import type { HardwareProfile, IntelligenceTier } from "@omi/model-runtime";
 import type { RepositoryDatabase } from "@omi/repository-engine";
@@ -71,27 +72,43 @@ export class IntelligenceEngine {
       providerAvailable = false;
     }
     const selection = providerAvailable
-      ? selectModel(hardware, descriptors, this.options.preferredModelId)
+      ? selectModelForTask(
+          hardware,
+          descriptors,
+          "implementation-plan",
+          this.options.preferredModelId,
+        )
       : {
           available: false,
           reason: "The configured local inference provider is unavailable.",
           alternatives: [],
         };
+    const extractionSelection = providerAvailable
+      ? selectModelForTask(
+          hardware,
+          descriptors,
+          "requirement-extraction",
+          this.options.preferredModelId,
+        )
+      : selection;
     const modelId = selection.available ? selection.selected?.id : undefined;
+    const extractionModelId = extractionSelection.available
+      ? extractionSelection.selected?.id
+      : undefined;
     let requirements: EngineeringRequirement[];
     let extractionResult: ModelExecutionMetadata | undefined;
     const generations: ModelExecutionMetadata[] = [];
     let deferred = false;
-    if (modelId) {
+    if (extractionModelId) {
       try {
         const generated = await this.schedule(
-          modelId,
+          extractionModelId,
           hardware,
           signal,
           "requirement-extraction",
           () =>
             this.options.provider.generate({
-              modelId,
+              modelId: extractionModelId,
               system:
                 UNTRUSTED +
                 " Extract the discussion into atomic engineering requirements. Use search terms that identify concrete components, behavior, and APIs. Keep each requirement concise.",

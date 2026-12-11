@@ -29,7 +29,8 @@
     "@omi/intelligence-engine": "workspace:*",
     "@omi/transcription-engine": "workspace:*",
     "@omi/model-runtime": "workspace:*",
-    "@omi/visual-engine": "workspace:*"
+    "@omi/visual-engine": "workspace:*",
+    "@omi/execution-harness": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^24.10.0",

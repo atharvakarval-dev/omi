@@ -32,6 +32,7 @@ import {
 import { retrieveTemporalEvidence } from "@omi/context-engine";
 import { createIntelligenceRuntime } from "./intelligence";
 import { resolveSnapshotFile } from "./visual-mapping";
+import { createOmiWorktree, type WorktreeLease } from "@omi/execution-harness";
 
 const MAX_BODY_BYTES = 64 * 1024;
 const DEFAULT_ORIGINS = ["http://127.0.0.1:5173", "http://localhost:5173"];
@@ -66,6 +67,7 @@ export async function startLocalAgentServer(
   options: LocalAgentServerOptions = {},
 ): Promise<RunningLocalAgent> {
   const runtime = createIntelligenceRuntime(options.databasePath);
+  const executionWorktrees = new Map<string, WorktreeLease>();
   const localDb = runtime.repositories.getDatabase().getDb();
   localDb.exec(
     "CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY,title TEXT NOT NULL,started_at TEXT NOT NULL,ended_at TEXT,status TEXT NOT NULL); CREATE TABLE IF NOT EXISTS timeline_events(id TEXT PRIMARY KEY,session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,sequence INTEGER NOT NULL,event_json TEXT NOT NULL,UNIQUE(session_id,sequence));",
@@ -508,6 +510,80 @@ export async function startLocalAgentServer(
           job ?? { error: "OCR job not found." },
         );
       } else respond(response, 405, { error: "Method not allowed." });
+      return;
+    }
+    if (
+      url.pathname === "/api/v1/execution/worktrees" &&
+      request.method === "POST"
+    ) {
+      const body = await readJson(request);
+      if (
+        !body ||
+        typeof body !== "object" ||
+        typeof (body as Record<string, unknown>).executionId !== "string" ||
+        typeof (body as Record<string, unknown>).repositoryId !== "string"
+      ) {
+        respond(response, 400, {
+          error: "Invalid execution worktree request.",
+        });
+        return;
+      }
+      const input = body as { executionId: string; repositoryId: string };
+      if (
+        !/^omi-[a-zA-Z0-9_-]{1,128}$/.test(input.executionId) &&
+        !/^[0-9a-f-]{36}$/i.test(input.executionId)
+      ) {
+        respond(response, 400, { error: "Invalid execution ID." });
+        return;
+      }
+      const database = runtime.repositories.getDatabase();
+      const repository = database.getRepository(input.repositoryId);
+      if (!repository) {
+        respond(response, 404, { error: "Repository not found." });
+        return;
+      }
+      const existing = executionWorktrees.get(input.executionId);
+      if (existing) {
+        respond(response, 200, {
+          executionId: input.executionId,
+          worktreePath: existing.worktreePath,
+          commit: existing.commit,
+        });
+        return;
+      }
+      try {
+        const lease = await createOmiWorktree(
+          repository.rootPath,
+          input.executionId,
+        );
+        executionWorktrees.set(input.executionId, lease);
+        respond(response, 201, {
+          executionId: input.executionId,
+          worktreePath: lease.worktreePath,
+          commit: lease.commit,
+        });
+      } catch (error) {
+        respond(response, 409, {
+          error:
+            error instanceof Error
+              ? error.message.slice(0, 500)
+              : "Could not prepare an isolated execution worktree.",
+        });
+      }
+      return;
+    }
+    const executionWorktree =
+      /^\/api\/v1\/execution\/worktrees\/([^/?]+)$/i.exec(url.pathname);
+    if (executionWorktree && request.method === "DELETE") {
+      const executionId = decodeURIComponent(executionWorktree[1]!);
+      const lease = executionWorktrees.get(executionId);
+      if (!lease) {
+        respond(response, 404, { error: "Execution worktree not found." });
+        return;
+      }
+      await lease.dispose();
+      executionWorktrees.delete(executionId);
+      respond(response, 200, { cancelled: true, executionId });
       return;
     }
     if (
@@ -1162,6 +1238,10 @@ export async function startLocalAgentServer(
     port,
     token,
     async close() {
+      await Promise.all(
+        [...executionWorktrees.values()].map((lease) => lease.dispose()),
+      );
+      executionWorktrees.clear();
       await new Promise<void>((done, reject) =>
         server.close((error) => (error ? reject(error) : done())),
       );

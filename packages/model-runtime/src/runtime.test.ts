@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   selectModel,
+  selectModelForTask,
   requiredAvailableMemory,
   MODEL_REGISTRY,
 } from "./model-registry";
@@ -28,6 +29,18 @@ const descriptor = (id: string) => ({
 });
 
 describe("hardware-aware model selection and scheduler", () => {
+  it("routes coding and verification to the largest practical candidate", () => {
+    const result = selectModelForTask(
+      profile(16 * GB, 12 * GB),
+      [
+        descriptor("qwen3.5:0.8b"),
+        descriptor("qwen3.5:2b"),
+        descriptor("qwen3.5:4b"),
+      ],
+      "code-generation",
+    );
+    expect(result.selected?.id).toBe("qwen3.5:4b");
+  });
   it("prefers the 2B prototype on an 8 GB CPU-only device when its budget fits", () => {
     const result = selectModel(profile(8 * GB, 7 * GB), [
       descriptor("qwen3.5:0.8b"),

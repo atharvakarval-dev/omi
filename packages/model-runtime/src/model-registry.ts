@@ -61,6 +61,48 @@ export interface ModelSelection {
   readonly reason: string;
   readonly alternatives: readonly ModelCandidate[];
 }
+
+export type IntelligenceTask =
+  | "requirement-extraction"
+  | "context-resolution"
+  | "implementation-plan"
+  | "code-generation"
+  | "test-repair";
+
+export function selectModelForTask(
+  profile: HardwareProfile,
+  installed: readonly ModelDescriptor[],
+  task: IntelligenceTask,
+  preferredModelId?: string,
+): ModelSelection {
+  const taskTarget: Readonly<Record<IntelligenceTask, readonly string[]>> = {
+    "requirement-extraction": ["qwen3.5:2b", "qwen3.5:4b", "qwen3.5:0.8b"],
+    "context-resolution": ["qwen3.5:2b", "qwen3.5:4b", "qwen3.5:0.8b"],
+    "implementation-plan": ["qwen3.5:4b", "qwen3.5:2b", "qwen3.5:0.8b"],
+    "code-generation": ["qwen3.5:4b", "qwen3.5:2b", "qwen3.5:0.8b"],
+    "test-repair": ["qwen3.5:4b", "qwen3.5:2b", "qwen3.5:0.8b"],
+  };
+  if (preferredModelId)
+    return selectModel(profile, installed, preferredModelId);
+  const base = selectModel(profile, installed);
+  if (!base.available) return base;
+  const installedIds = new Set(installed.map((model) => model.id));
+  const compatible = taskTarget[task].find((id) => installedIds.has(id));
+  if (!compatible) return base;
+  const candidate = MODEL_REGISTRY.find((item) => item.id === compatible);
+  if (
+    candidate &&
+    profile.totalMemoryBytes >= candidate.minimumSystemMemoryBytes &&
+    requiredAvailableMemory(candidate) <= profile.availableMemoryBytes
+  ) {
+    return {
+      ...base,
+      selected: candidate,
+      reason: `Selected ${candidate.id} for ${task} under the available memory budget.`,
+    };
+  }
+  return base;
+}
 export function selectModel(
   profile: HardwareProfile,
   installed: readonly ModelDescriptor[],

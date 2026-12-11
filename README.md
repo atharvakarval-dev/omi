@@ -28,6 +28,16 @@ omi@local:~$ corepack pnpm install
 omi@local:~$ corepack pnpm --filter @omi/desktop dev
 ```
 
+### Build a Windows installer
+
+From a Windows checkout, build signed-release candidates for both supported Windows architectures:
+
+```console
+corepack pnpm --filter @omi/desktop package:win:all
+```
+
+The x64 and ARM64 NSIS installers are written to `apps/desktop/release`. These builds are unsigned; public distribution requires an organization-owned Windows code-signing certificate and trusted release pipeline. The installer includes the Omi desktop app and local-agent executable. It does not bundle Ollama, model weights, Tesseract, or whisper.cpp. Those runtimes remain optional, user-installed dependencies; Omi must not download models or send source code remotely without explicit user configuration.
+
 For the full web and API workspace setup—including Docker services, database migration, and workspace provisioning—continue to [Local setup](#local-setup).
 
 ## Why Omi

@@ -1,1 +1,1 @@
-{"root":["./src/app.tsx","./src/desktopcontrols.tsx","./src/intelligencepanel.tsx","./src/api.ts","./src/audio-capture.ts","./src/audio-processing.test.ts","./src/audio-processing.ts","./src/desktop.d.ts","./src/main.tsx"],"version":"5.9.3"}
+{"root":["./src/app.tsx","./src/contextfusionpanel.tsx","./src/desktopcontrols.tsx","./src/intelligencepanel.tsx","./src/liveorb.tsx","./src/sessionaction.tsx","./src/api.ts","./src/audio-capture.ts","./src/audio-processing.test.ts","./src/audio-processing.ts","./src/desktop.d.ts","./src/main.tsx"],"version":"5.9.3"}

@@ -7,7 +7,9 @@
   "scripts": {
     "dev": "electron-vite dev",
     "build": "electron-vite build",
-    "package:win": "pnpm -w build && pnpm --filter @omi/local-agent build && electron-builder --win nsis",
+    "package:win": "pnpm -w build && pnpm --filter @omi/local-agent build && electron-builder --win nsis --x64 --publish never",
+    "package:win:arm64": "pnpm -w build && pnpm --filter @omi/local-agent build && electron-builder --win nsis --arm64 --publish never",
+    "package:win:all": "pnpm -w build && pnpm --filter @omi/local-agent build && electron-builder --win nsis --x64 --arm64 --publish never",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "lint": "prettier --check main preload electron.vite.config.ts",
     "test": "vitest run main"
@@ -35,6 +37,7 @@
   "build": {
     "appId": "com.omi.engineeringmemory",
     "productName": "Omi",
+    "artifactName": "${productName}-Setup-${version}-${arch}.${ext}",
     "directories": {
       "output": "release"
     },
