@@ -253,6 +253,7 @@ export class OllamaProvider implements InferenceProvider {
         messages: [
           { role: "system", content: request.system },
           { role: "user", content: request.prompt },
+          ...(request.history ?? []),
         ],
         tools: request.tools.map((tool) => ({
           type: "function",
@@ -264,12 +265,16 @@ export class OllamaProvider implements InferenceProvider {
         })),
         stream: false,
         options: {
+          ...(request.maxOutputTokens
+            ? { num_predict: request.maxOutputTokens }
+            : {}),
           num_ctx: request.contextTokens,
           temperature: request.temperature ?? 0.1,
           ...(this.cpuOnly ? { num_gpu: 0 } : {}),
         },
       }),
       signal: withTimeout(request.signal, this.timeoutMs),
+      redirect: "error",
     });
     if (!response.ok)
       throw new Error(`Ollama agent generation failed (${response.status}).`);

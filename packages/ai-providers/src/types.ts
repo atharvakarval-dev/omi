@@ -57,6 +57,20 @@ export interface AgentToolDefinition {
   readonly inputSchema: Readonly<Record<string, unknown>>;
 }
 export interface AgentGenerationRequest {
+  readonly history?: readonly (
+    | {
+        role: "assistant";
+        content: string;
+        tool_calls: {
+          function: {
+            name: string;
+            arguments: Readonly<Record<string, unknown>>;
+          };
+        }[];
+      }
+    | { role: "tool"; tool_name: string; content: string }
+  )[];
+  readonly maxOutputTokens?: number;
   readonly modelId: string;
   readonly system: string;
   readonly prompt: string;

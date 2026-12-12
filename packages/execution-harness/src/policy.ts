@@ -16,7 +16,7 @@ export class OmiExecutionPolicy {
       return {
         allowed: false,
         reason:
-          "Code changes and commands are denied until an isolated runner is available.",
+          "Direct code changes and commands are denied. Use the exact-plan approval flow for isolated patch review.",
       };
     }
     if (call.name === "omi_read_authorized_file") {

@@ -9,11 +9,44 @@ import {
 } from "./index";
 import { startLocalAgentServer } from "./local-server";
 import { createIntelligenceRuntime } from "./intelligence";
+import { runLocalProposal } from "./proposal";
+import { readFile } from "node:fs/promises";
+import { preparePatchReview, runApprovedPatch } from "@omi/execution-harness";
 
 const execFileAsync = promisify(execFile);
 
 async function main(): Promise<void> {
   const [command, ...args] = process.argv.slice(2);
+  if (command === "review-patch") {
+    const [repo, file, flag, digest] = args;
+    if (
+      !repo ||
+      !file ||
+      !(
+        args.length === 2 ||
+        (args.length === 4 && flag === "--approve" && digest)
+      )
+    ) {
+      throw new Error(
+        "Usage: omi-agent review-patch <repository> <plan.json> [--approve <digest>]",
+      );
+    }
+    const raw: unknown = JSON.parse(await readFile(file, "utf8"));
+    if (!digest) {
+      console.info(JSON.stringify(preparePatchReview(repo, raw), null, 2));
+      return;
+    }
+    const report = await runApprovedPatch(repo, raw, digest);
+    console.info(JSON.stringify(report, null, 2));
+    if (!report.passed) process.exitCode = 1;
+    return;
+  }
+  if (command === "propose") {
+    if (args.length !== 1 || !args[0])
+      throw new Error("Usage: omi-agent propose <engineering-note-id>");
+    console.info(JSON.stringify(await runLocalProposal(args[0]), null, 2));
+    return;
+  }
   if (command === "serve") {
     const running = await startLocalAgentServer();
     console.info(

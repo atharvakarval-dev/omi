@@ -13,6 +13,6 @@ Milestone 6 is implemented as a local prototype. It still needs validation on re
 
 The desktop workspace includes grouped, collapsible navigation, a local engineering notes library, and a repository explorer with lazy directories, file and symbol search, indexed and Git status indicators, diff inspection, and VS Code opening.
 
-The Omi-owned harness can return structured tool results to its provider interface and stop at proposal review. The application has yet to connect that loop to a model runtime. Isolated write and verification tools, durable execution, remote approvals, WhatsApp and installer lifecycle validation remain open. See the [execution workspace plan](execution-workspace-plan.md).
+The local agent's `propose` command connects completed engineering notes to the Omi-owned harness and the local Ollama chat adapter. The loop can inspect bounded, verified excerpts and return a proposal for review. Desktop execution controls, isolated write and verification tools, durable execution, remote approvals, WhatsApp and installer lifecycle validation remain open. See the [execution workspace plan](execution-workspace-plan.md).
 
 This initial foundation establishes shared contracts, connector interfaces, and separate frontend/backend applications. Cloud credentials and external providers are configured only after their owners and policies are selected.

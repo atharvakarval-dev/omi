@@ -113,7 +113,7 @@ For CLI indexing and local retrieval, run `corepack pnpm --filter @omi/local-age
 
 Open **Engineering Notes** to revisit completed local analyses and inspect proposed changes, source evidence, and questions. Press **Ctrl+K** to switch workspace pages or *_Ctrl+\*_ to toggle the expanded sidebar.
 
-The Omi-owned execution harness currently supports a proposal loop through its provider interface. Autonomous repository edits, command execution, and remote approvals require further implementation. See the [execution workspace plan](docs/execution-workspace-plan.md).
+Run `node apps/local-agent/dist/omi-agent.cjs propose <engineering-note-id>` after building the workspace. Use the note's `id` from the analysis job output. The command reads a completed note, selects an installed local Ollama model within the memory budget, and prints a JSON proposal for review. The model can request excerpts from verified evidence saved with that note. The Omi-owned loop and policy live in `packages/execution-harness`. Autonomous repository edits, command execution, and remote approvals require further implementation. See the [execution workspace plan](docs/execution-workspace-plan.md).
 
 The Intelligence screen and local-agent CLI can turn a technical discussion into requirements, retrieve bounded code evidence from selected local repositories, and propose file-level changes with paths, symbols, line ranges, repository IDs, and snapshot IDs. A deterministic validator rejects file references that do not match retrieved evidence. The system labels unresolved or inferred proposals; it does not edit source files.
 
@@ -122,6 +122,22 @@ Start the local API with `corepack pnpm --filter @omi/local-agent build` followe
 Omi never downloads model files. Install and start Ollama or a llama.cpp server yourself, then configure `OMI_MODEL_PROVIDER=ollama` (default) or `OMI_MODEL_PROVIDER=llama-cpp`; optional variables are `OMI_OLLAMA_ENDPOINT`, `OMI_LLAMA_CPP_ENDPOINT`, and `OMI_MODEL_ID`. Provider endpoints are loopback-only unless `OMI_ALLOW_REMOTE_INFERENCE=true`; remote endpoints must use HTTPS. Remote inference sends selected discussion text and retrieved source snippets to that endpoint, so keep the opt-in disabled for local-only work. Without an installed compatible model, indexing, retrieval, and evidence-only notes remain available.
 
 The model registry includes Qwen3.5 0.8B, 2B, 4B, and 9B candidates. Weight sizes and RAM thresholds are rough scheduling estimates, not measured runtime guarantees; actual memory and quality vary by quantization, context, provider, and device. There are no embeddings, cloud repository indexing, or autonomous code modifications in this milestone.
+
+## Review an approved JavaScript patch
+
+Build the workspace and run `node packages/execution-harness/review-patch.e2e.mjs` for a complete disposable example. It creates a repository, previews the patch, approves the fixture, runs a JavaScript module test, prints the diff, and checks that a conflicting uncommitted edit survives.
+
+For your own repository, prepare a JSON plan with `schemaVersion` set to `"1.0"`, the full Git HEAD hash as `baseCommit`, and the unified diff text as `patch`. List all required repository-relative JavaScript files in `modules`, the editable subset in `writable`, and the test entry modules in `tests`. Each test entry exports a synchronous `test()` that returns `true` on success. Relative imports resolve against the approved modules. The runner supports edits to existing regular UTF-8 `.js` and `.mjs` files. Test entry points are read-only.
+
+```powershell
+node apps/local-agent/dist/omi-agent.cjs review-patch A:\project plan.json
+# Inspect the repository, base commit, scope, tests and patch in the preview.
+$report = node apps/local-agent/dist/omi-agent.cjs review-patch A:\project plan.json --approve <reviewed-digest> | ConvertFrom-Json
+$report.tests
+$report.diff
+```
+
+The digest binds the local approval to the exact plan and repository path. Application takes place in a disposable Git index populated from committed blobs. Review output includes the actual resulting diff, even when assertions fail. Save that output to retain it. QuickJS runs each entry in a fresh WebAssembly runtime with a 16 MiB heap and a 1.5 second execution deadline. Node APIs, package scripts and shell commands are outside this runner's capabilities. The `propose` command still produces a textual plan. Patch approval uses a separately supplied diff.
 
 ## Desktop audio capture and local transcription
 
