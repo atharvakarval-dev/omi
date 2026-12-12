@@ -85,6 +85,65 @@ describe("Omi execution state machine", () => {
     expect(executed).toBe(false);
   });
 
+  it("denies writes and commands even when a command is listed in the plan", () => {
+    const policy = new OmiExecutionPolicy(request);
+    for (const name of [
+      "omi_run_checks",
+      "omi_execute_command",
+      "omi_apply_workspace_patch",
+    ]) {
+      expect(
+        policy.validateToolCall({
+          callId: "1",
+          name,
+          arguments: { command: "pnpm test" },
+        }).allowed,
+      ).toBe(false);
+    }
+  });
+
+  it("preserves the original requirement and returns tool results to the model", async () => {
+    const name = "omi_read_authorized_file";
+    const repositoryId = request.repositoryIds[0]!;
+    const call = {
+      callId: "1",
+      name,
+      arguments: {
+        repositoryId,
+        snapshotId: request.snapshotIds[repositoryId],
+        path: "src/page.ts",
+      },
+    };
+    const core = new OmiAgentCore({
+      request,
+      systemPrompt: "Review the approved scope.",
+      sink: { emit: () => {} },
+      tools: [
+        {
+          name,
+          execute: async () => ({
+            callId: "1",
+            name,
+            ok: true,
+            output: "fixture",
+            durationMs: 0,
+          }),
+        },
+      ],
+      provider: {
+        stream: async ({ prompt, history }) => {
+          expect(prompt).toBe("Add filtering");
+          if (!history.length) return { text: "", toolCalls: [call] };
+          expect(history[0]?.response.toolCalls).toEqual([call]);
+          expect(history[0]?.results[0]?.output).toBe("fixture");
+          return { text: "Proposed change", toolCalls: [] };
+        },
+      },
+    });
+    await expect(core.run("Add filtering")).resolves.toBe("Proposed change");
+    expect(core.getStatus()).toBe("awaiting_final_review");
+  });
+
   it("runs the Omi-owned agent core with cancellation support", async () => {
     const core = new OmiAgentCore({
       request,

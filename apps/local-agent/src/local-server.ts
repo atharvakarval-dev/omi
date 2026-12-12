@@ -844,6 +844,10 @@ export async function startLocalAgentServer(
         });
         return;
       }
+      if (!(await lstat(realFile)).isFile()) {
+        respond(response, 404, { error: "Repository file not found." });
+        return;
+      }
       respond(response, 200, { schemaVersion: "1.0", path: realFile });
       return;
     }
@@ -1168,6 +1172,19 @@ export async function startLocalAgentServer(
         );
         return;
       }
+    }
+    if (
+      url.pathname === "/api/v1/intelligence/notes" &&
+      request.method === "GET"
+    ) {
+      const rawOffset = url.searchParams.get("offset") ?? "0";
+      const offset = Number(rawOffset);
+      if (!/^\d+$/.test(rawOffset) || !Number.isSafeInteger(offset)) {
+        respond(response, 400, { error: "Invalid notes offset." });
+        return;
+      }
+      respond(response, 200, runtime.jobs.listNotes(offset));
+      return;
     }
     if (
       url.pathname === "/api/v1/intelligence/jobs" &&

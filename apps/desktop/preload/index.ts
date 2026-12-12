@@ -1,5 +1,9 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type {
+  DiscussionAnalysisRequest,
+  ExplorerDirectoryRequest,
+  ExplorerSearchRequest,
+  ExplorerFileRequest,
   SessionTimelineEvent,
   VisualRepositoryMatch,
 } from "@omi/contracts";
@@ -10,11 +14,25 @@ import type {
 
 const desktopApi = {
   getLocalRepositories: () => ipcRenderer.invoke("desktop:local-repositories"),
+  listEngineeringNotes: (offset: number) =>
+    ipcRenderer.invoke("desktop:engineering-notes", offset),
   addRepository: () => ipcRenderer.invoke("desktop:add-repository"),
   openExplorerFile: (repositoryId: string, path: string, line?: number) =>
     ipcRenderer.invoke("desktop:open-explorer-file", repositoryId, path, line),
   getStatus: () => ipcRenderer.invoke("desktop:status"),
-  getAgentConnection: () => ipcRenderer.invoke("desktop:agent-connection"),
+  getLocalAgentModels: () => ipcRenderer.invoke("desktop:intelligence-models"),
+  submitDiscussionAnalysis: (input: DiscussionAnalysisRequest) =>
+    ipcRenderer.invoke("desktop:submit-discussion", input),
+  getIntelligenceJob: (id: string) =>
+    ipcRenderer.invoke("desktop:intelligence-job", id),
+  cancelIntelligenceJob: (id: string) =>
+    ipcRenderer.invoke("desktop:cancel-intelligence-job", id),
+  getExplorerDirectory: (input: ExplorerDirectoryRequest) =>
+    ipcRenderer.invoke("desktop:explorer-directory", input),
+  searchExplorer: (input: ExplorerSearchRequest) =>
+    ipcRenderer.invoke("desktop:explorer-search", input),
+  getExplorerDiff: (input: ExplorerFileRequest) =>
+    ipcRenderer.invoke("desktop:explorer-diff", input),
   startSession: (title: string) =>
     ipcRenderer.invoke("desktop:session-start", title),
   stopSession: () => ipcRenderer.invoke("desktop:session-stop"),

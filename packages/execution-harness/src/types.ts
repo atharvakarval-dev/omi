@@ -104,6 +104,10 @@ export interface OmiAgentProvider {
     readonly systemPrompt: string;
     readonly prompt: string;
     readonly tools: readonly OmiAgentToolDefinition[];
+    readonly history: readonly {
+      readonly response: OmiAgentResponse;
+      readonly results: readonly HarnessToolResult[];
+    }[];
     readonly signal?: AbortSignal;
   }): Promise<OmiAgentResponse>;
 }

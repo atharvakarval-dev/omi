@@ -206,8 +206,8 @@ describe("local transcription engine", () => {
       { estimatedMemoryBytes: 999 },
     );
     await waitFor(() => engine!.get(id)?.status === "deferred");
-    expect(
-      (await new WhisperCppProvider(undefined, undefined).discover()).available,
-    ).toBe(false);
+    expect((await new WhisperCppProvider("", "").discover()).available).toBe(
+      false,
+    );
   });
 });

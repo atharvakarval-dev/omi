@@ -1,4 +1,5 @@
 import {
+  EngineeringNotesPageSchema,
   IntelligenceJobSchema,
   ReadinessSchema,
   type ExplorerDirectory,
@@ -75,13 +76,12 @@ async function localAgentRequest<T>(
   method = "GET",
   body?: unknown,
 ): Promise<T> {
-  const desktopConnection = await window.omiDesktop?.getAgentConnection();
-  const token = desktopConnection?.token ?? getLocalAgentToken();
+  const token = getLocalAgentToken();
   if (!token)
     throw new Error(
       "Enter the local-agent token printed when you start omi-agent serve.",
     );
-  const agentUrl = desktopConnection?.url ?? getLocalAgentUrl();
+  const agentUrl = getLocalAgentUrl();
   const base = new URL(agentUrl);
   if (
     !["http:", "https:"].includes(base.protocol) ||
@@ -123,9 +123,11 @@ async function localAgentRequest<T>(
 }
 
 export async function getLocalAgentModels(): Promise<LocalAgentModels> {
+  if (window.omiDesktop) return window.omiDesktop.getLocalAgentModels();
   return localAgentRequest("/api/v1/intelligence/models");
 }
 export async function getLocalRepositories(): Promise<LocalRepository[]> {
+  if (window.omiDesktop) return window.omiDesktop.getLocalRepositories();
   return (
     await localAgentRequest<{ repositories: LocalRepository[] }>(
       "/api/v1/repositories",
@@ -137,10 +139,12 @@ export async function getExplorerDirectory(
   path = "",
   offset = 0,
 ): Promise<ExplorerDirectory> {
+  const body = { schemaVersion: "1.0", repositoryId, path, offset } as const;
+  if (window.omiDesktop) return window.omiDesktop.getExplorerDirectory(body);
   return localAgentRequest(
     `/api/v1/repositories/${encodeURIComponent(repositoryId)}/explorer/directory`,
     "POST",
-    { schemaVersion: "1.0", repositoryId, path, offset },
+    body,
   );
 }
 export async function searchExplorer(
@@ -148,10 +152,12 @@ export async function searchExplorer(
   query: string,
   kind: "file" | "symbol",
 ): Promise<ExplorerSearch> {
+  const body = { schemaVersion: "1.0", repositoryId, query, kind } as const;
+  if (window.omiDesktop) return window.omiDesktop.searchExplorer(body);
   return localAgentRequest(
     `/api/v1/repositories/${encodeURIComponent(repositoryId)}/explorer/search`,
     "POST",
-    { schemaVersion: "1.0", repositoryId, query, kind },
+    body,
   );
 }
 export async function openExplorerFile(
@@ -159,38 +165,56 @@ export async function openExplorerFile(
   path: string,
   line?: number,
 ): Promise<void> {
+  if (window.omiDesktop) {
+    await window.omiDesktop.openExplorerFile(repositoryId, path, line);
+    return;
+  }
   await localAgentRequest(
     `/api/v1/repositories/${encodeURIComponent(repositoryId)}/explorer/file`,
     "POST",
     { schemaVersion: "1.0", repositoryId, path, ...(line ? { line } : {}) },
   );
-  await window.omiDesktop?.openExplorerFile?.(repositoryId, path, line);
 }
 export async function getExplorerDiff(
   repositoryId: string,
   path: string,
 ): Promise<ExplorerDiff> {
+  const body = { schemaVersion: "1.0", repositoryId, path } as const;
+  if (window.omiDesktop) return window.omiDesktop.getExplorerDiff(body);
   return localAgentRequest(
     `/api/v1/repositories/${encodeURIComponent(repositoryId)}/explorer/diff`,
     "POST",
-    { schemaVersion: "1.0", repositoryId, path },
+    body,
   );
 }
 export async function submitDiscussionAnalysis(
   input: DiscussionAnalysisRequest,
 ): Promise<IntelligenceJob> {
   return IntelligenceJobSchema.parse(
-    await localAgentRequest("/api/v1/intelligence/jobs", "POST", input),
+    window.omiDesktop
+      ? await window.omiDesktop.submitDiscussionAnalysis(input)
+      : await localAgentRequest("/api/v1/intelligence/jobs", "POST", input),
   );
 }
 export async function getIntelligenceJob(id: string): Promise<IntelligenceJob> {
   return IntelligenceJobSchema.parse(
-    await localAgentRequest(
-      "/api/v1/intelligence/jobs/" + encodeURIComponent(id),
-    ),
+    window.omiDesktop
+      ? await window.omiDesktop.getIntelligenceJob(id)
+      : await localAgentRequest(
+          "/api/v1/intelligence/jobs/" + encodeURIComponent(id),
+        ),
+  );
+}
+export async function listEngineeringNotes(offset: number) {
+  const desktop = window.omiDesktop;
+  return EngineeringNotesPageSchema.parse(
+    desktop
+      ? await desktop.listEngineeringNotes(offset)
+      : await localAgentRequest(`/api/v1/intelligence/notes?offset=${offset}`),
   );
 }
 export async function cancelIntelligenceJob(id: string): Promise<void> {
+  if (window.omiDesktop) return window.omiDesktop.cancelIntelligenceJob(id);
   await localAgentRequest(
     "/api/v1/intelligence/jobs/" + encodeURIComponent(id),
     "DELETE",
@@ -208,8 +232,12 @@ export async function getReadiness(): Promise<Readiness> {
   const response = await fetch(API_BASE + "/health/ready", {
     headers: { Accept: "application/json" },
   });
-  const data: unknown = await response.json();
-  return ReadinessSchema.parse(data);
+  const data: unknown = await response.json().catch(() => undefined);
+  const readiness = ReadinessSchema.safeParse(data);
+  if (!readiness.success) {
+    throw new Error("The workspace API did not return a health status.");
+  }
+  return readiness.data;
 }
 async function apiRequest<T>(
   path: string,

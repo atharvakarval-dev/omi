@@ -111,6 +111,10 @@ For CLI indexing and local retrieval, run `corepack pnpm --filter @omi/local-age
 
 ## Local Intelligence v1
 
+Open **Engineering Notes** to revisit completed local analyses and inspect proposed changes, source evidence, and questions. Press **Ctrl+K** to switch workspace pages or *_Ctrl+\*_ to toggle the expanded sidebar.
+
+The Omi-owned execution harness currently supports a proposal loop through its provider interface. Autonomous repository edits, command execution, and remote approvals require further implementation. See the [execution workspace plan](docs/execution-workspace-plan.md).
+
 The Intelligence screen and local-agent CLI can turn a technical discussion into requirements, retrieve bounded code evidence from selected local repositories, and propose file-level changes with paths, symbols, line ranges, repository IDs, and snapshot IDs. A deterministic validator rejects file references that do not match retrieved evidence. The system labels unresolved or inferred proposals; it does not edit source files.
 
 Start the local API with `corepack pnpm --filter @omi/local-agent build` followed by `corepack pnpm --filter @omi/local-agent start -- serve`. It binds to `127.0.0.1`, prints a random bearer token once, and stores it with the local index data. Paste that token and the selected local repository IDs into the Intelligence screen. Keep the token private. The browser origin allowlist defaults to Vite's localhost ports and can be changed with `OMI_FRONTEND_ORIGINS`.

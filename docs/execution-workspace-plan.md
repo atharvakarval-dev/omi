@@ -1,0 +1,10 @@
+# Omi execution workspace
+
+The desktop and local agent already handle meeting capture, context fusion, SQLite-backed repository exploration, and evidence-linked proposals. The NestJS installation identity and transactional outbox provide the backend starting point. The Omi-owned harness provides state, policy, and worktree utilities. A worktree separates Git changes from the current checkout and shares the host's process, filesystem, and network permissions.
+
+1. Consolidate the workspace navigation. Use the sidebar references for compact groups, shortcuts, and icon-only navigation. Keep the folder-tree reference scoped to the implemented repository explorer. Expose local engineering notes through the existing agent and desktop bridge.
+2. Validate the harness boundaries before connecting a model. Keep commands and writes disabled until an enforceable runner exists. Separate model conversation, proposal artifacts, verification, and final review so the app can show the actual outcome of each step.
+3. Persist immutable, snapshot-bound plans and decisions. Build device delivery and recovery on installation-authenticated outbound connections. Fence duplicate claims and make scope revisions invalidate earlier approval.
+4. Add a verified recipient link and signed webhook before enabling external approvals. Use an Omi-managed WhatsApp business identity and share explicitly selected plan metadata. Verify production templates and webhook delivery against a configured test business account. [WhatsApp Business Platform overview](https://developers.facebook.com/documentation/business-messaging/whatsapp/overview/)
+5. Connect reviewed meeting output to execution requests, then test crash recovery, cancellation, resource deferral, and the full review lifecycle. Keep Pi research as a comparison point for lifecycle and tool interfaces while continuing with the Omi-owned package. [Pi upstream](https://github.com/earendil-works/pi)
+6. Validate release installers on representative Windows machines and benchmark configured local models with repeatable tasks, available-memory measurements, and recorded verification outcomes.

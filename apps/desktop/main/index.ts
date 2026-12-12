@@ -385,10 +385,44 @@ function registerHandlers(dataDirectory: string): void {
     models: await agent.getModels().catch(() => null),
     hardware: await profileHardware(),
   }));
-  ipcMain.handle(
-    "desktop:agent-connection",
-    () => agent.getConnection() ?? null,
+  ipcMain.handle("desktop:intelligence-models", () =>
+    agentRequest("/api/v1/intelligence/models"),
   );
+  ipcMain.handle("desktop:submit-discussion", (_event, input: unknown) =>
+    agentRequest("/api/v1/intelligence/jobs", "POST", input),
+  );
+  for (const [channel, method] of [
+    ["desktop:intelligence-job", "GET"],
+    ["desktop:cancel-intelligence-job", "DELETE"],
+  ] as const) {
+    ipcMain.handle(channel, (_event, id: unknown) => {
+      if (typeof id !== "string" || !/^[0-9a-f-]{36}$/i.test(id)) {
+        throw new Error("Invalid intelligence job ID.");
+      }
+      return agentRequest(`/api/v1/intelligence/jobs/${id}`, method);
+    });
+  }
+  for (const operation of ["directory", "search", "diff"] as const) {
+    ipcMain.handle(
+      `desktop:explorer-${operation}`,
+      (_event, input: unknown) => {
+        if (
+          !input ||
+          typeof input !== "object" ||
+          !("repositoryId" in input) ||
+          typeof input.repositoryId !== "string" ||
+          !/^[0-9a-f-]{36}$/i.test(input.repositoryId)
+        ) {
+          throw new Error("Invalid repository ID.");
+        }
+        return agentRequest(
+          `/api/v1/repositories/${input.repositoryId}/explorer/${operation}`,
+          "POST",
+          input,
+        );
+      },
+    );
+  }
   ipcMain.handle("desktop:session-start", (_event, title: unknown) =>
     sessions.start(typeof title === "string" ? title : ""),
   );
@@ -793,8 +827,7 @@ function registerHandlers(dataDirectory: string): void {
       )) as { path?: unknown };
       if (typeof result.path !== "string")
         throw new Error("The indexed source file is unavailable.");
-      const error = await shell.openPath(result.path);
-      if (error) throw new Error(error);
+      await openInEditor(result.path, item.startLine);
       return true;
     },
   );
@@ -920,6 +953,16 @@ function registerHandlers(dataDirectory: string): void {
       throw new Error("Invalid OCR job ID.");
     return agentRequest(`/api/v1/visual/jobs/${id}/cancel`, "POST", {});
   });
+  ipcMain.handle("desktop:engineering-notes", (_event, offset: unknown) => {
+    if (
+      typeof offset !== "number" ||
+      !Number.isSafeInteger(offset) ||
+      offset < 0
+    ) {
+      throw new Error("Invalid notes offset.");
+    }
+    return agentRequest(`/api/v1/intelligence/notes?offset=${offset}`);
+  });
   ipcMain.handle("desktop:local-repositories", async () => {
     const result = (await agentRequest("/api/v1/repositories")) as {
       repositories?: unknown;
@@ -961,8 +1004,7 @@ function registerHandlers(dataDirectory: string): void {
       )) as { path?: unknown };
       if (typeof result.path !== "string")
         throw new Error("The repository file is unavailable.");
-      const error = await shell.openPath(result.path);
-      if (error) throw new Error(error);
+      await openInEditor(result.path, line);
       return true;
     },
   );
@@ -982,8 +1024,7 @@ function registerHandlers(dataDirectory: string): void {
       )) as { path?: unknown };
       if (typeof result.path !== "string")
         throw new Error("The indexed source file is unavailable.");
-      const error = await shell.openPath(result.path);
-      if (error) throw new Error(error);
+      await openInEditor(result.path, parsed.data.startLine);
       return true;
     },
   );
@@ -1296,6 +1337,18 @@ async function persistAutomaticScreenshot(input: {
   }
 }
 
+async function openInEditor(path: string, line?: unknown): Promise<void> {
+  const file = pathToFileURL(path);
+  const target = file.host ? `//${file.host}${file.pathname}` : file.pathname;
+  const location =
+    typeof line === "number" && Number.isSafeInteger(line) && line > 0
+      ? `:${line}:1`
+      : "";
+  await shell.openExternal(
+    `vscode://file${target.startsWith("//") ? "/" : ""}${target}${location}`,
+  );
+}
+
 async function agentRequest(
   path: string,
   method = "GET",
@@ -1315,8 +1368,7 @@ async function agentRequest(
   const result = (await response.json()) as { error?: string };
   if (!response.ok)
     throw new Error(
-      result.error ??
-        `Local transcription request failed (${response.status}).`,
+      result.error ?? `Local agent request failed (${response.status}).`,
     );
   return result;
 }

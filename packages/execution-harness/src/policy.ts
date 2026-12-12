@@ -10,50 +10,38 @@ export class OmiExecutionPolicy {
   validateToolCall(call: HarnessToolCall): PermissionDecision {
     if (
       call.name === "omi_apply_workspace_patch" ||
-      call.name === "omi_run_checks"
+      call.name === "omi_run_checks" ||
+      call.name === "omi_execute_command"
     ) {
-      return { allowed: true };
+      return {
+        allowed: false,
+        reason:
+          "Code changes and commands are denied until an isolated runner is available.",
+      };
     }
     if (call.name === "omi_read_authorized_file") {
-      const path =
-        typeof call.arguments.path === "string" ? call.arguments.path : "";
+      const { path, repositoryId, snapshotId } = call.arguments;
       if (
-        path.includes("..") ||
-        path.startsWith("/") ||
-        /^[a-zA-Z]:[\\/]/.test(path)
-      )
+        typeof repositoryId !== "string" ||
+        !this.request.repositoryIds.includes(repositoryId) ||
+        typeof snapshotId !== "string" ||
+        this.request.snapshotIds[repositoryId] !== snapshotId
+      ) {
         return {
           allowed: false,
-          reason: "Absolute and traversal paths are denied.",
+          reason: "File reads require an approved repository snapshot.",
         };
-      return { allowed: true };
-    }
-    if (call.name === "omi_execute_command") {
-      const command =
-        typeof call.arguments.command === "string"
-          ? call.arguments.command.trim()
-          : "";
-      if (!command)
-        return { allowed: false, reason: "Command must not be empty." };
+      }
       if (
-        this.request.deniedCommands.some((prefix) =>
-          command.toLowerCase().startsWith(prefix.toLowerCase()),
-        )
-      )
+        typeof path !== "string" ||
+        /[\\:\x00-\x1f]/.test(path) ||
+        path.split("/").some((part) => !part || part === "." || part === "..")
+      ) {
         return {
           allowed: false,
-          reason: "Command is denied by execution policy.",
+          reason: "File paths must be canonical and repository-relative.",
         };
-      if (
-        this.request.approvedCommands.length > 0 &&
-        !this.request.approvedCommands.some((prefix) =>
-          command.toLowerCase().startsWith(prefix.toLowerCase()),
-        )
-      )
-        return {
-          allowed: false,
-          reason: "Command is outside the approved allowlist.",
-        };
+      }
       return { allowed: true };
     }
     return {

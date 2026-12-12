@@ -2,7 +2,8 @@ import type {
   HarnessEventSink,
   HarnessExecutionRequest,
   HarnessTool,
-  HarnessToolCall,
+  HarnessToolResult,
+  OmiAgentResponse,
   OmiAgentProvider,
   OmiAgentToolDefinition,
 } from "./types";
@@ -17,6 +18,7 @@ export interface OmiAgentCoreOptions {
 }
 
 export class OmiAgentCore {
+  private readonly controller = new AbortController();
   private readonly state: OmiExecutionStateMachine;
 
   constructor(private readonly options: OmiAgentCoreOptions) {
@@ -33,67 +35,70 @@ export class OmiAgentCore {
 
   async cancel(): Promise<void> {
     await this.state.cancel();
+    this.controller.abort();
   }
 
   async run(prompt: string, signal?: AbortSignal): Promise<string> {
+    const runSignal = signal
+      ? AbortSignal.any([signal, this.controller.signal])
+      : this.controller.signal;
+    runSignal.throwIfAborted();
     await this.state.transition("waiting_for_device");
-    await this.state.transition("preparing_environment");
-    await this.state.transition("analysing_repository");
-    await this.state.transition("implementing");
-    const toolDefinitions: readonly OmiAgentToolDefinition[] =
-      this.options.tools.map((tool) => ({
-        name: tool.name,
-        description: `Omi execution tool: ${tool.name}`,
-        inputSchema: { type: "object", additionalProperties: true },
-      }));
-    const toolByName = new Map(
-      this.options.tools.map((tool) => [tool.name, tool]),
-    );
-    let userPrompt = prompt;
-    let finalText = "";
+    const history: {
+      response: OmiAgentResponse;
+      results: HarnessToolResult[];
+    }[] = [];
+    try {
+      runSignal.throwIfAborted();
+      await this.state.transition("preparing_environment");
+      await this.state.transition("analysing_repository");
+      await this.state.transition("implementing");
+      const toolDefinitions: readonly OmiAgentToolDefinition[] =
+        this.options.tools.map((tool) => ({
+          name: tool.name,
+          description: `Omi execution tool: ${tool.name}`,
+          inputSchema: { type: "object", additionalProperties: true },
+        }));
+      const toolByName = new Map(
+        this.options.tools.map((tool) => [tool.name, tool]),
+      );
 
-    for (let turn = 0; turn < this.options.request.budget.maxTurns; turn++) {
-      if (signal?.aborted)
-        throw new DOMException("Execution cancelled", "AbortError");
-      const response = await this.options.provider.stream({
-        systemPrompt: this.options.systemPrompt,
-        prompt: userPrompt,
-        tools: toolDefinitions,
-        signal,
-      });
-      finalText = response.text;
-      if (response.toolCalls.length === 0) break;
-
-      for (const call of response.toolCalls) {
-        if (signal?.aborted)
-          throw new DOMException("Execution cancelled", "AbortError");
-        const tool = toolByName.get(call.name);
-        if (!tool) {
-          const unavailable: HarnessToolCall = {
-            callId: call.callId,
-            name: call.name,
-            arguments: call.arguments,
-          };
-          await this.options.sink.emit({
-            schemaVersion: "1.0",
-            executionId: this.options.request.executionId,
-            sequence: turn + 1,
-            type: "error",
-            toolCall: unavailable,
-            message: `Tool ${call.name} is unavailable.`,
-            at: new Date().toISOString(),
-          });
-          throw new Error(`Tool ${call.name} is unavailable.`);
+      for (let turn = 0; turn < this.options.request.budget.maxTurns; turn++) {
+        runSignal.throwIfAborted();
+        const response = await this.options.provider.stream({
+          systemPrompt: this.options.systemPrompt,
+          prompt,
+          tools: toolDefinitions,
+          history: [...history],
+          signal: runSignal,
+        });
+        runSignal.throwIfAborted();
+        if (response.toolCalls.length === 0) {
+          await this.state.transition("awaiting_final_review");
+          return response.text;
         }
-        await this.state.executeTool(tool, call, signal);
+        const results: HarnessToolResult[] = [];
+        for (const call of response.toolCalls) {
+          runSignal.throwIfAborted();
+          const tool = toolByName.get(call.name);
+          if (!tool) throw new Error(`Tool ${call.name} is unavailable.`);
+          results.push(await this.state.executeTool(tool, call, runSignal));
+        }
+        history.push({ response, results });
       }
-      userPrompt =
-        "Continue the implementation. Review tool results and return the final response when complete.";
+      throw new Error("Execution turn budget exhausted.");
+    } catch (error) {
+      if (this.state.getStatus() === "cancelled") throw error;
+      if (runSignal.aborted) {
+        await this.state.cancel();
+      } else {
+        await this.state.emit({
+          type: "error",
+          message: error instanceof Error ? error.message : "Execution failed.",
+        });
+        await this.state.transition("failed");
+      }
+      throw error;
     }
-
-    await this.state.transition("running_verification");
-    await this.state.transition("validating_diff");
-    await this.state.transition("awaiting_final_review");
-    return finalText;
   }
 }

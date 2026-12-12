@@ -271,10 +271,176 @@ body {
 }
 
 .navButton.selected {
-  border-color: #49445d;
-  background: #302c40;
-  color: #efe9ff;
+  background: var(--color-obsidian);
+  box-shadow: inset 2px 0 var(--color-acid-lime);
+  color: var(--color-bone);
   font-weight: 650;
+}
+
+.railNavigation {
+  display: grid;
+  gap: 18px;
+}
+
+.railGroupLabel {
+  padding: 0 10px 3px;
+  color: var(--color-fog);
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.railNavigation .navButton {
+  min-height: 34px;
+  height: 34px;
+  gap: 10px;
+  padding-inline: 10px;
+  border-radius: 6px;
+}
+
+.railToggle {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-mist);
+}
+
+.railToggle:hover {
+  background: var(--color-obsidian);
+}
+
+.shell[data-rail-collapsed="true"] {
+  grid-template-columns: 64px minmax(0, 1fr);
+}
+
+[data-rail-collapsed="true"] .rail {
+  padding-inline: 6px;
+}
+
+[data-rail-collapsed="true"] .brandRow {
+  justify-content: center;
+  padding-inline: 0;
+}
+
+[data-rail-collapsed="true"]
+  .rail
+  :is(
+    .brandName,
+    .railGroupLabel,
+    .navButton > span,
+    .deviceState > div,
+    .deviceInfo
+  ) {
+  display: none;
+}
+
+[data-rail-collapsed="true"] .railNavigation .navButton {
+  justify-content: center;
+  padding-inline: 0;
+}
+
+[data-rail-collapsed="true"] .deviceState {
+  display: flex;
+  justify-content: center;
+}
+
+.pageSwitcher {
+  width: min(480px, calc(100% - 24px));
+  max-height: 80dvh;
+  padding: 16px;
+  border: 1px solid var(--color-graphite);
+  border-radius: 12px;
+  background: var(--color-carbon);
+  color: var(--color-bone);
+}
+
+.pageSwitcher::backdrop {
+  background: rgb(0 0 0 / 65%);
+}
+
+.pageSwitcherHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.pageSwitcher ul,
+.notesList {
+  list-style: none;
+  padding: 0;
+}
+
+.pageSwitcher .navButton > span {
+  display: inline;
+}
+
+.pageSwitcher .navButton {
+  width: 100%;
+  justify-content: flex-start;
+  padding-inline: 10px;
+}
+
+.pageSwitcher kbd {
+  margin-left: auto;
+  color: var(--color-fog);
+}
+
+.notesLayout {
+  display: grid;
+  grid-template-columns: minmax(170px, 260px) minmax(0, 1fr);
+  align-items: start;
+  gap: 16px;
+}
+
+.notesLayout .engineeringNote {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.notesList {
+  display: grid;
+  gap: 3px;
+  margin: 0;
+}
+
+.notesList button {
+  display: grid;
+  gap: 5px;
+  width: 100%;
+  padding: 9px 10px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-bone);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.notesList button:hover,
+.notesList button[aria-pressed="true"] {
+  background: var(--color-obsidian);
+  border-color: var(--color-graphite);
+}
+
+.notesList small {
+  color: var(--color-fog);
+}
+
+.notesPagination,
+.integrationList {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.integrationList > :not(button) {
+  flex-basis: 100%;
 }
 
 .deviceState {
@@ -663,6 +829,20 @@ body {
 
   .brandName {
     display: none;
+  }
+
+  .railGroupLabel,
+  .breadcrumb .railToggle {
+    display: none;
+  }
+
+  .railNavigation .navButton {
+    justify-content: center;
+    padding-inline: 0;
+  }
+
+  .notesLayout {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .deviceState {

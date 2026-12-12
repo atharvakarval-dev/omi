@@ -1,6 +1,7 @@
-import { Children, Suspense, lazy, useEffect, useState } from "react";
+import { Children, Suspense, lazy, useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import type { ExplorerEntry, ExplorerHit, Readiness } from "@omi/contracts";
+import { EngineeringNotes } from "./EngineeringNotes";
 import { DesktopControls } from "./DesktopControls";
 import { LiveOrb } from "./LiveOrb";
 import { SessionAction } from "./SessionAction";
@@ -27,19 +28,49 @@ import {
   type Repository,
 } from "./api";
 
-const navItems = [
-  { label: "Overview", icon: "home" },
-  { label: "Meetings", icon: "calendar" },
-  { label: "Repositories", icon: "layers" },
-  { label: "Intelligence", icon: "sparkles" },
-  { label: "Settings", icon: "settings" },
+const navigation = [
+  {
+    label: "Workspace",
+    items: [
+      { label: "Overview", icon: "home", shortcut: "1" },
+      { label: "Meetings", icon: "calendar", shortcut: "2" },
+      { label: "Engineering Notes", icon: "notes", shortcut: "3" },
+    ],
+  },
+  {
+    label: "Engineering",
+    items: [
+      { label: "Repositories", icon: "layers", shortcut: "4" },
+      { label: "Intelligence", icon: "sparkles", shortcut: "5" },
+    ],
+  },
+  {
+    label: "Manage",
+    items: [
+      { label: "Integrations", icon: "cpu", shortcut: "6" },
+      { label: "Settings", icon: "settings", shortcut: "7" },
+    ],
+  },
 ];
+const destinations = navigation.flatMap((group) => group.items);
 
 export function App() {
   const desktopMode = Boolean(window.omiDesktop);
   const [readiness, setReadiness] = useState<Readiness>();
   const [error, setError] = useState<string>();
   const [activeNav, setActiveNav] = useState("Overview");
+  const [railCollapsed, setRailCollapsed] = useState(
+    () => localStorage.getItem("omi.railCollapsed") === "true",
+  );
+  const [pageQuery, setPageQuery] = useState("");
+  const switcher = useRef<HTMLDialogElement>(null);
+  const filteredPages = destinations.filter((item) =>
+    item.label.toLowerCase().includes(pageQuery.trim().toLowerCase()),
+  );
+  function openSwitcher() {
+    setPageQuery("");
+    if (!switcher.current?.open) switcher.current?.showModal();
+  }
   const [token, setToken] = useState(getInstallationToken);
   const [tokenDraft, setTokenDraft] = useState(token);
   const [meetings, setMeetings] = useState<Meeting[]>([]);
@@ -69,10 +100,31 @@ export function App() {
         detail: repo.defaultBranch || "Branch not detected",
       }));
   useEffect(() => {
+    localStorage.setItem("omi.railCollapsed", String(railCollapsed));
+  }, [railCollapsed]);
+
+  useEffect(() => {
     const handleShortcut = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+      if (event.defaultPrevented || event.isComposing || event.repeat) return;
+      const hasModifier = event.ctrlKey || event.metaKey;
+      if (hasModifier && !event.altKey && event.key.toLowerCase() === "k") {
         event.preventDefault();
-        setActiveNav("Search");
+        openSwitcher();
+      } else if (hasModifier && !event.altKey && event.code === "Backslash") {
+        event.preventDefault();
+        setRailCollapsed((value) => !value);
+      } else if (
+        event.altKey &&
+        !hasModifier &&
+        !event.shiftKey &&
+        !switcher.current?.open
+      ) {
+        const destination = destinations.find(
+          (item) => item.shortcut === event.key,
+        );
+        if (!destination) return;
+        event.preventDefault();
+        setActiveNav(destination.label);
       }
     };
     window.addEventListener("keydown", handleShortcut);
@@ -84,6 +136,7 @@ export function App() {
     try {
       setReadiness(await getReadiness());
     } catch (err) {
+      setReadiness(undefined);
       setError(
         err instanceof Error ? err.message : "Unable to reach the Omi API.",
       );
@@ -195,7 +248,7 @@ export function App() {
   };
 
   return (
-    <div className="shell">
+    <div className="shell" data-rail-collapsed={railCollapsed}>
       <aside className="rail" aria-label="Primary navigation">
         <button
           className="brandRow"
@@ -209,22 +262,35 @@ export function App() {
             <span>Engineering memory</span>
           </div>
         </button>
-        <div className="navGroup">
-          {navItems.map((item) => (
-            <button
-              key={item.label}
-              className={
-                "navButton " + (activeNav === item.label ? "selected" : "")
-              }
-              onClick={() => setActiveNav(item.label)}
-              title={item.label}
-              aria-current={activeNav === item.label ? "page" : undefined}
+        <nav className="railNavigation" aria-label="Workspace pages">
+          {navigation.map((group) => (
+            <div
+              className="navGroup"
+              key={group.label}
+              role="group"
+              aria-label={group.label}
             >
-              <NavIcon name={item.icon} />
-              <span>{item.label}</span>
-            </button>
+              <span className="railGroupLabel">{group.label}</span>
+              {group.items.map((item) => (
+                <button
+                  key={item.label}
+                  type="button"
+                  className={
+                    "navButton " + (activeNav === item.label ? "selected" : "")
+                  }
+                  onClick={() => setActiveNav(item.label)}
+                  aria-label={item.label}
+                  title={item.label + " (Alt+" + item.shortcut + ")"}
+                  aria-keyshortcuts={"Alt+" + item.shortcut}
+                  aria-current={activeNav === item.label ? "page" : undefined}
+                >
+                  <NavIcon name={item.icon} />
+                  <span>{item.label}</span>
+                </button>
+              ))}
+            </div>
           ))}
-        </div>
+        </nav>
         <div className="railBottom">
           <div
             className="deviceState"
@@ -255,18 +321,33 @@ export function App() {
       <main className="main">
         <header className="topbar">
           <div className="breadcrumb">
-            <span>Workspace</span>
-            <b>/</b>
-            <strong>{activeNav === "Overview" ? "Overview" : activeNav}</strong>
+            <button
+              type="button"
+              className="railToggle"
+              aria-expanded={!railCollapsed}
+              aria-label={
+                railCollapsed ? "Expand navigation" : "Collapse navigation"
+              }
+              title={
+                (railCollapsed ? "Expand" : "Collapse") +
+                " navigation (Ctrl+\\)"
+              }
+              onClick={() => setRailCollapsed((value) => !value)}
+            >
+              <NavIcon name="sidebar" />
+            </button>
+            <strong>{activeNav}</strong>
           </div>
           <div className="topbarRight">
             <button
               className="searchTrigger"
-              onClick={() => setActiveNav("Search")}
-              aria-label="Search setup"
+              onClick={openSwitcher}
+              aria-label="Go to page"
+              aria-haspopup="dialog"
+              aria-keyshortcuts="Control+K Meta+K"
             >
               <NavIcon name="search" />
-              <span>Search setup</span>
+              <span>Go to page</span>
               <kbd>Ctrl K</kbd>
             </button>
             <span className="privacyState">
@@ -275,8 +356,65 @@ export function App() {
             </span>
           </div>
         </header>
+        <dialog
+          ref={switcher}
+          className="pageSwitcher"
+          aria-labelledby="page-switcher-title"
+        >
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (!filteredPages[0]) return;
+              setActiveNav(filteredPages[0].label);
+              switcher.current?.close();
+            }}
+          >
+            <div className="pageSwitcherHeader">
+              <label id="page-switcher-title" htmlFor="page-query">
+                Go to page
+              </label>
+              <button
+                type="button"
+                className="railToggle"
+                aria-label="Close page switcher"
+                onClick={() => switcher.current?.close()}
+              >
+                ×
+              </button>
+            </div>
+            <input
+              className="textInput"
+              id="page-query"
+              value={pageQuery}
+              autoFocus
+              placeholder="Filter workspace pages"
+              onChange={(event) => setPageQuery(event.target.value)}
+            />
+            <ul>
+              {filteredPages.map((item) => (
+                <li key={item.label}>
+                  <button
+                    type="button"
+                    className="navButton"
+                    onClick={() => {
+                      setActiveNav(item.label);
+                      switcher.current?.close();
+                    }}
+                  >
+                    <NavIcon name={item.icon} />
+                    <span>{item.label}</span>
+                    <kbd>Alt {item.shortcut}</kbd>
+                  </button>
+                </li>
+              ))}
+            </ul>
+            {filteredPages.length === 0 && (
+              <p role="status">No matching pages.</p>
+            )}
+          </form>
+        </dialog>
         <div className="content">
-          {activeNav === "Overview" && (
+          <div hidden={activeNav !== "Overview"}>
             <>
               <section className="overviewHeading">
                 <div>
@@ -488,7 +626,7 @@ export function App() {
                 </article>
               </section>
             </>
-          )}
+          </div>
 
           {activeNav === "Meetings" && (
             <section className="page">
@@ -703,27 +841,63 @@ export function App() {
             </section>
           )}
 
-          {activeNav === "Search" && (
+          {activeNav === "Engineering Notes" && (
+            <EngineeringNotes onAnalyze={() => setActiveNav("Intelligence")} />
+          )}
+
+          {activeNav === "Integrations" && (
             <section className="page">
               <div className="pageHeader">
                 <div>
-                  <span className="kicker">ENGINEERING MEMORY</span>
-                  <h1>Search</h1>
-                  <p>
-                    Search becomes available when meeting transcripts and
-                    repository evidence indexing are connected.
-                  </p>
+                  <h1>Integrations</h1>
+                  <p>Check the connections available to this workspace.</p>
                 </div>
               </div>
-              <article className="panel guidePanel">
-                <span className="stageTag">Planned</span>
-                <h2>Search across conversations and code</h2>
-                <p>
-                  The shared contracts and storage boundaries are in place.
-                  Transcript, screenshot, and semantic retrieval workers are the
-                  next product phase.
-                </p>
-              </article>
+              <div className="panel integrationList">
+                <Service
+                  label="Workspace API"
+                  state={
+                    readiness?.status === "ok"
+                      ? "ready"
+                      : desktopMode
+                        ? "later"
+                        : "waiting"
+                  }
+                  detail={
+                    readiness?.status === "ok"
+                      ? "API health check passed."
+                      : desktopMode
+                        ? "Desktop uses the local agent for this workspace."
+                        : readiness?.status === "degraded"
+                          ? "The API reported degraded dependencies."
+                          : "The workspace API is unavailable."
+                  }
+                />
+                <Service
+                  label="Desktop agent"
+                  state={
+                    desktopSummary?.agentState === "ready" ? "ready" : "waiting"
+                  }
+                  detail={
+                    desktopSummary?.agentState ??
+                    (desktopMode
+                      ? "Checking desktop agent"
+                      : "Open Omi desktop to start its bundled agent.")
+                  }
+                />
+                <button
+                  className="button secondary"
+                  onClick={() => setActiveNav("Settings")}
+                >
+                  Open settings
+                </button>
+                <button
+                  className="button secondary"
+                  onClick={() => setActiveNav("Intelligence")}
+                >
+                  View local inference
+                </button>
+              </div>
             </section>
           )}
 
@@ -1175,6 +1349,18 @@ function NavIcon({ name }: { name: string }) {
     strokeLinejoin: "round" as const,
   };
   const paths: Record<string, ReactNode> = {
+    sidebar: (
+      <>
+        <rect x="3" y="5" width="18" height="14" rx="2" />
+        <path d="M9 5v14" />
+      </>
+    ),
+    notes: (
+      <>
+        <rect x="5" y="3" width="14" height="18" rx="2" />
+        <path d="M9 8h6m-6 4h6m-6 4h4" />
+      </>
+    ),
     home: (
       <>
         <path d="m3 10 9-7 9 7" />

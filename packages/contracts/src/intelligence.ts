@@ -112,6 +112,13 @@ export const EngineeringNoteSchema = z.object({
 });
 export type EngineeringNote = z.infer<typeof EngineeringNoteSchema>;
 
+export const EngineeringNotesPageSchema = z.object({
+  schemaVersion: z.literal(INTELLIGENCE_SCHEMA_VERSION),
+  notes: z.array(EngineeringNoteSchema).max(20),
+  nextOffset: z.number().int().positive().nullable(),
+});
+export type EngineeringNotesPage = z.infer<typeof EngineeringNotesPageSchema>;
+
 export const IntelligenceJobSchema = z.object({
   schemaVersion: z.literal(INTELLIGENCE_SCHEMA_VERSION),
   id: z.string().uuid(),

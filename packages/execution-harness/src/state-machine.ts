@@ -5,6 +5,7 @@ import type {
   HarnessStatus,
   HarnessTool,
   HarnessToolCall,
+  HarnessToolResult,
 } from "./types";
 import { OmiExecutionPolicy } from "./policy";
 
@@ -76,7 +77,8 @@ export class OmiExecutionStateMachine {
     tool: HarnessTool,
     call: HarnessToolCall,
     signal?: AbortSignal,
-  ): Promise<void> {
+  ): Promise<HarnessToolResult> {
+    signal?.throwIfAborted();
     if (this.toolCalls >= this.request.budget.maxToolCalls)
       throw new Error("Execution tool-call budget exhausted.");
     const decision = this.policy.validateToolCall(call);
@@ -93,14 +95,18 @@ export class OmiExecutionStateMachine {
     const started = Date.now();
     try {
       const result = await tool.execute(call, signal);
+      const completed = {
+        ...result,
+        callId: call.callId,
+        name: call.name,
+        durationMs: Date.now() - started,
+      };
       await this.emit({
         type: "tool_end",
         toolCall: call,
-        toolResult: {
-          ...result,
-          durationMs: Date.now() - started,
-        },
+        toolResult: completed,
       });
+      return completed;
     } catch (error) {
       await this.emit({
         type: "error",
@@ -116,7 +122,7 @@ export class OmiExecutionStateMachine {
     return this.transition("cancelled");
   }
 
-  private async emit(
+  async emit(
     event: Omit<
       HarnessEvent,
       "schemaVersion" | "executionId" | "sequence" | "at"

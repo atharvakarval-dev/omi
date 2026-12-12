@@ -3,6 +3,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
+import {
+  EngineeringNotesPageSchema,
+  type EngineeringNote,
+} from "@omi/contracts";
 import { afterEach, expect, it } from "vitest";
 import { startLocalAgentServer, type RunningLocalAgent } from "./local-server";
 
@@ -14,7 +18,12 @@ afterEach(async () => {
     running = undefined;
   }
   if (root) {
-    await rm(root, { recursive: true, force: true });
+    await rm(root, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 150,
+    });
     root = "";
   }
 });
@@ -97,6 +106,70 @@ it("accepts ordered, schema-validated local session events", async () => {
       })
     ).status,
   ).toBe(409);
+});
+
+it("paginates completed engineering notes behind local authentication", async () => {
+  root = await mkdtemp(join(tmpdir(), "omi-local-notes-"));
+  const databasePath = join(root, "agent.sqlite");
+  running = await startLocalAgentServer({
+    port: 0,
+    token: "notes-test-token-".repeat(4),
+    databasePath,
+  });
+  const url = `http://127.0.0.1:${running.port}/api/v1/intelligence/notes`;
+  const headers = { Authorization: "Bearer " + running.token };
+  const notes = Array.from(
+    { length: 21 },
+    (_, index) =>
+      ({
+        schemaVersion: "1.0",
+        id: randomUUID(),
+        requirementId: "requirement-" + index,
+        status: "insufficient_context",
+        summary: "Example note " + index,
+        changes: [],
+        evidence: [],
+        unresolvedQuestions: [],
+        model: null,
+        createdAt: new Date(1_700_000_000_000 + index * 1_000).toISOString(),
+      }) satisfies EngineeringNote,
+  );
+  const db = new DatabaseSync(databasePath);
+  try {
+    const insert = db.prepare(
+      "INSERT INTO intelligence_jobs(id,state,request_json,notes_json,created_at,updated_at) VALUES(?,?,'{}',?,?,?)",
+    );
+    for (const note of notes) {
+      insert.run(
+        randomUUID(),
+        "completed",
+        JSON.stringify([note]),
+        note.createdAt,
+        note.createdAt,
+      );
+    }
+    insert.run(
+      randomUUID(),
+      "failed",
+      JSON.stringify([notes[0]]),
+      notes[0]!.createdAt,
+      notes[0]!.createdAt,
+    );
+  } finally {
+    db.close();
+  }
+  expect((await fetch(url)).status).toBe(401);
+  expect((await fetch(url + "?offset=-1", { headers })).status).toBe(400);
+  const page = EngineeringNotesPageSchema.parse(
+    await (await fetch(url, { headers })).json(),
+  );
+  expect(page.notes).toEqual(notes.slice(1).reverse());
+  expect(page.nextOffset).toBe(20);
+  const last = EngineeringNotesPageSchema.parse(
+    await (await fetch(url + "?offset=20", { headers })).json(),
+  );
+  expect(last.notes).toEqual([notes[0]]);
+  expect(last.nextOffset).toBeNull();
 });
 
 it("indexes a user-selected local folder and returns it in repository status", async () => {

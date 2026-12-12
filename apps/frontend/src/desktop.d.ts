@@ -1,17 +1,23 @@
 import type { SessionTimelineEvent } from "@omi/contracts";
-import type { EngineeringContextPackage } from "@omi/contracts";
+import type {
+  DiscussionAnalysisRequest,
+  ExplorerDiff,
+  ExplorerDirectory,
+  ExplorerDirectoryRequest,
+  ExplorerFileRequest,
+  ExplorerSearch,
+  ExplorerSearchRequest,
+  IntelligenceJob,
+  EngineeringContextPackage,
+  EngineeringNotesPage,
+} from "@omi/contracts";
 import type {
   OCRJob,
   VisualEvidence,
   VisualRepositoryMatch,
 } from "@omi/contracts";
 import type { AutomaticScreenCaptureStatus } from "@omi/capture-sdk";
-import type { LocalRepository } from "./api";
-
-interface DesktopAgentConnection {
-  readonly url: string;
-  readonly token: string;
-}
+import type { LocalAgentModels, LocalRepository } from "./api";
 interface DesktopSessionInfo {
   readonly id: string;
   readonly title: string;
@@ -26,6 +32,7 @@ interface DesktopCaptureSource {
 }
 interface OmiDesktopBridge {
   getLocalRepositories(): Promise<LocalRepository[]>;
+  listEngineeringNotes(offset: number): Promise<EngineeringNotesPage>;
   addRepository(): Promise<LocalRepository | null>;
   openExplorerFile(
     repositoryId: string,
@@ -45,7 +52,17 @@ interface OmiDesktopBridge {
       architecture: string;
     };
   }>;
-  getAgentConnection(): Promise<DesktopAgentConnection | null>;
+  getLocalAgentModels(): Promise<LocalAgentModels>;
+  submitDiscussionAnalysis(
+    input: DiscussionAnalysisRequest,
+  ): Promise<IntelligenceJob>;
+  getIntelligenceJob(id: string): Promise<IntelligenceJob>;
+  cancelIntelligenceJob(id: string): Promise<void>;
+  getExplorerDirectory(
+    input: ExplorerDirectoryRequest,
+  ): Promise<ExplorerDirectory>;
+  searchExplorer(input: ExplorerSearchRequest): Promise<ExplorerSearch>;
+  getExplorerDiff(input: ExplorerFileRequest): Promise<ExplorerDiff>;
   startSession(title: string): Promise<DesktopSessionInfo>;
   stopSession(): Promise<DesktopSessionInfo | null>;
   deleteSession(sessionId: string): Promise<boolean>;

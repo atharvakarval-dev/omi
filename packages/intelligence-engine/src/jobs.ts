@@ -2,8 +2,10 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import {
   IntelligenceJobSchema,
+  EngineeringNotesPageSchema,
   type DiscussionAnalysisRequest,
   type EngineeringNote,
+  type EngineeringNotesPage,
   type IntelligenceJob,
   type IntelligenceJobState,
 } from "@omi/contracts";
@@ -57,6 +59,23 @@ export class IntelligenceJobStore {
       updatedAt: row.updated_at,
     });
   }
+  listNotes(offset: number): EngineeringNotesPage {
+    const pageSize = 20;
+    const rows = this.database
+      .prepare(
+        `SELECT note.value AS note_json
+         FROM intelligence_jobs AS job, json_each(job.notes_json) AS note
+         WHERE job.state = 'completed'
+         ORDER BY job.created_at DESC, job.id DESC, note.key
+         LIMIT ? OFFSET ?`,
+      )
+      .all(pageSize + 1, offset) as { note_json: string }[];
+    return EngineeringNotesPageSchema.parse({
+      schemaVersion: "1.0",
+      notes: rows.slice(0, pageSize).map((row) => JSON.parse(row.note_json)),
+      nextOffset: rows.length > pageSize ? offset + pageSize : null,
+    });
+  }
   update(
     id: string,
     state: IntelligenceJobState,
@@ -93,6 +112,9 @@ export class IntelligenceJobRunner {
   }
   get(id: string): IntelligenceJob | undefined {
     return this.store.get(id);
+  }
+  listNotes(offset: number): EngineeringNotesPage {
+    return this.store.listNotes(offset);
   }
   cancel(id: string): boolean {
     const controller = this.controllers.get(id);
