@@ -168,7 +168,7 @@ async function main(): Promise<void> {
   const [rootPath] = args;
   if (command !== "index" || !rootPath) {
     console.info(
-      "Commands: serve | models | index <path> | search <repo-id> <query> | analyze <repo-id[,id]> <discussion> | status <job-id> | cancel <job-id>",
+      "Commands: serve | models | index <path> | search <repo-id> <query> | analyze <repo-id[,id]> <discussion> | review-patch <repo> <plan.json> [--approve <digest>] | status <job-id> | cancel <job-id>",
     );
     process.exitCode = 2;
     return;

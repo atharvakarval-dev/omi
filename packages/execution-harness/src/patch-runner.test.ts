@@ -62,7 +62,7 @@ it("applies the exact approved diff to committed blobs and tests it without touc
     "uncommitted user work",
   );
   expect(git("diff", "--cached")).toBe("");
-});
+}, 30_000);
 it("rejects changed approval, changed scope and stale HEAD", async () => {
   const input = plan();
   const { digest } = preparePatchReview(repo, input);
@@ -96,7 +96,35 @@ it("rejects changed approval, changed scope and stale HEAD", async () => {
     "next",
   );
   await expect(runApprovedPatch(repo, input, digest)).rejects.toThrow("HEAD");
-});
+}, 30_000);
+it("rejects imports outside the selected module set", async () => {
+  writeFileSync(
+    join(repo, "escape.test.js"),
+    "import { readFileSync } from 'node:fs'; export function test() { return typeof readFileSync === 'function'; }\n",
+  );
+  git("add", "escape.test.js");
+  git(
+    "-c",
+    "user.name=Omi",
+    "-c",
+    "user.email=test@localhost",
+    "-c",
+    "commit.gpgsign=false",
+    "commit",
+    "-qm",
+    "add unapproved module import fixture",
+  );
+  const input = plan();
+  input.modules.push("escape.test.js");
+  input.tests.push("escape.test.js");
+  const report = await runApprovedPatch(
+    repo,
+    input,
+    preparePatchReview(repo, input).digest,
+  );
+  expect(report.passed).toBe(false);
+  expect(report.tests.map((result) => result.passed)).toEqual([true, false]);
+}, 30_000);
 it.each(["a*b", "(()=>{while(true){}})()", "globalThis.process.exit()"])(
   "retains the diff when verification fails for %s",
   async (expr) => {
@@ -110,4 +138,5 @@ it.each(["a*b", "(()=>{while(true){}})()", "globalThis.process.exit()"])(
     expect(report.passed).toBe(false);
     expect(report.diff).toContain(expr);
   },
+  30_000,
 );

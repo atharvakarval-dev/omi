@@ -7,6 +7,8 @@ import { PatchReviewPlanSchema, type PatchReviewPlan } from "@omi/contracts";
 import variant from "@jitl/quickjs-singlefile-cjs-release-sync";
 import { newQuickJSWASMModuleFromVariant } from "quickjs-emscripten-core";
 
+const quickJsEngine = newQuickJSWASMModuleFromVariant(variant);
+
 // No inherited Git index, object directory, external diff or configuration overrides.
 function git(cwd: string, args: string[], input?: Buffer | string): Buffer {
   const binary = process.platform === "win32" ? "git.exe" : "git";
@@ -108,13 +110,13 @@ async function checkModules(
   files: Map<string, string>,
   tests: readonly string[],
 ) {
-  const engine = await newQuickJSWASMModuleFromVariant(variant);
+  const engine = await quickJsEngine;
   const results = [];
   for (const test of tests) {
     const runtime = engine.newRuntime();
     runtime.setMemoryLimit(16 * 1024 * 1024);
     runtime.setMaxStackSize(256 * 1024);
-    const deadline = performance.now() + 1500;
+    let deadline = Number.POSITIVE_INFINITY;
     runtime.setInterruptHandler(() => performance.now() >= deadline);
     runtime.setModuleLoader((name) => {
       const source = files.get(name);
@@ -124,6 +126,7 @@ async function checkModules(
     const context = runtime.newContext();
     try {
       // The entry must synchronously return true. Rejected, pending and async checks fail closed.
+      deadline = performance.now() + 1500;
       const result = context.evalCode(
         `import { test } from ${JSON.stringify("./" + test)}; export const passed = test() === true;`,
         "omi:check",
