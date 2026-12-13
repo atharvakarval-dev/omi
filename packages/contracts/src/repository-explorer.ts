@@ -1,13 +1,23 @@
 import { z } from "zod";
 
 // One portable representation across SQLite, HTTP, Electron and the renderer.
-export const ExplorerPathSchema = z.string().min(1).max(2048).refine((value) =>
-  value.split("/").every((part) =>
-    part.length > 0 && part !== "." && part !== ".." &&
-    !/[\\:\x00-\x1f\x7f]/.test(part) && !/[. ]$/.test(part) &&
-    !/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part)
-  ),
-);
+export const ExplorerPathSchema = z
+  .string()
+  .min(1)
+  .max(2048)
+  .refine((value) =>
+    value
+      .split("/")
+      .every(
+        (part) =>
+          part.length > 0 &&
+          part !== "." &&
+          part !== ".." &&
+          !/[\\:\x00-\x1f\x7f]/.test(part) &&
+          !/[. ]$/.test(part) &&
+          !/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part),
+      ),
+  );
 const request = z.object({
   schemaVersion: z.literal("1.0"),
   repositoryId: z.string().uuid(),
@@ -28,11 +38,19 @@ export const ExplorerResolvedFileSchema = z.object({
   schemaVersion: z.literal("1.0"),
   path: z.string().min(1).max(4096),
 });
+export const ExplorerContentSchema = z.object({
+  schemaVersion: z.literal("1.0"),
+  path: ExplorerPathSchema,
+  content: z.string().max(262144),
+});
+export type ExplorerContent = z.infer<typeof ExplorerContentSchema>;
 export const ExplorerEntrySchema = z.object({
   path: ExplorerPathSchema,
   kind: z.enum(["file", "directory"]),
   indexed: z.boolean(),
-  gitStatus: z.enum(["modified", "added", "untracked", "conflict", "deleted"]).nullable(),
+  gitStatus: z
+    .enum(["modified", "added", "untracked", "conflict", "deleted"])
+    .nullable(),
   proposalId: z.string().uuid().nullable(),
 });
 export const ExplorerDirectorySchema = z.object({
@@ -58,7 +76,9 @@ export const ExplorerDiffSchema = z.object({
 });
 export type ExplorerEntry = z.infer<typeof ExplorerEntrySchema>;
 export type ExplorerHit = z.infer<typeof ExplorerHitSchema>;
-export type ExplorerDirectoryRequest = z.infer<typeof ExplorerDirectoryRequestSchema>;
+export type ExplorerDirectoryRequest = z.infer<
+  typeof ExplorerDirectoryRequestSchema
+>;
 export type ExplorerSearchRequest = z.infer<typeof ExplorerSearchRequestSchema>;
 export type ExplorerFileRequest = z.infer<typeof ExplorerFileRequestSchema>;
 export type ExplorerDirectory = z.infer<typeof ExplorerDirectorySchema>;

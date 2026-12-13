@@ -53,6 +53,53 @@ it("binds to loopback and requires the local bearer token", async () => {
   expect(rejectedOrigin.status).toBe(403);
 });
 
+it("previews repository text locally and rejects traversal, binary and oversized files", async () => {
+  root = await mkdtemp(join(tmpdir(), "omi-preview-"));
+  const repositoryRoot = join(root, "repo");
+  await mkdir(repositoryRoot);
+  await writeFile(
+    join(repositoryRoot, "hello.ts"),
+    "export const answer = 42;\n",
+  );
+  await writeFile(join(repositoryRoot, "binary.dat"), Buffer.from([0, 1, 2]));
+  await writeFile(join(repositoryRoot, "large.txt"), "a".repeat(262145));
+  const databasePath = join(root, "agent.sqlite");
+  running = await startLocalAgentServer({
+    port: 0,
+    token: "preview-token-".repeat(8),
+    databasePath,
+  });
+  const repositoryId = randomUUID();
+  const db = new DatabaseSync(databasePath);
+  db.prepare(
+    "INSERT INTO repositories(id,root_path,name,created_at) VALUES(?,?,?,?)",
+  ).run(repositoryId, repositoryRoot, "repo", new Date().toISOString());
+  db.close();
+  const preview = (path: string, token = running!.token) =>
+    fetch(
+      `http://127.0.0.1:${running!.port}/api/v1/repositories/${repositoryId}/explorer/content`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ schemaVersion: "1.0", repositoryId, path }),
+      },
+    );
+  const response = await preview("hello.ts");
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({
+    schemaVersion: "1.0",
+    path: "hello.ts",
+    content: "export const answer = 42;\n",
+  });
+  expect((await preview("../outside.txt")).status).toBe(400);
+  expect((await preview("binary.dat")).status).toBe(415);
+  expect((await preview("large.txt")).status).toBe(413);
+  expect((await preview("hello.ts", "invalid")).status).toBe(401);
+});
+
 it("accepts ordered, schema-validated local session events", async () => {
   root = await mkdtemp(join(tmpdir(), "omi-local-timeline-"));
   const databasePath = join(root, "agent.sqlite");

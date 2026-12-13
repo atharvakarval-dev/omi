@@ -15,6 +15,7 @@ import {
   createMeeting,
   getExplorerDirectory,
   getExplorerDiff,
+  getExplorerContent,
   getInstallationToken,
   getReadiness,
   listMeetings,
@@ -694,7 +695,7 @@ export function App() {
           )}
 
           {activeNav === "Repositories" && (
-            <section className="page">
+            <section className="page repositoriesPage">
               <div className="pageHeader repositoryPageHeader">
                 <div>
                   <span className="kicker">LOCAL INDEXING</span>
@@ -746,7 +747,7 @@ export function App() {
                   </p>
                 </article>
               )}
-              {desktopMode && (
+              {desktopMode && !localRepositories.length && (
                 <article className="panel guidePanel localFolderGuide">
                   <div className="panelHeader">
                     <div>
@@ -1098,8 +1099,53 @@ function RepositoryExplorer({
   >({});
   const [hits, setHits] = useState<ExplorerHit[]>([]);
   const [diff, setDiff] = useState<{ path: string; patch: string }>();
+  const [selectedPath, setSelectedPath] = useState("");
+  const [fileContent, setFileContent] = useState<string>();
+  const [fileLoading, setFileLoading] = useState(false);
+  const [fileError, setFileError] = useState<string>();
+  const [viewMode, setViewMode] = useState<"source" | "changes">("source");
+  const [selectedLine, setSelectedLine] = useState<number>();
+  const codePane = useRef<HTMLDivElement>(null);
   const [error, setError] = useState<string>();
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    setFileContent(undefined);
+    setDiff(undefined);
+    setFileError(undefined);
+    if (!selectedPath || !selectedId) return;
+    let cancelled = false;
+    setFileLoading(true);
+    const request =
+      viewMode === "source"
+        ? getExplorerContent(selectedId, selectedPath).then((result) => {
+            if (!cancelled) setFileContent(result.content);
+          })
+        : getExplorerDiff(selectedId, selectedPath).then((result) => {
+            if (!cancelled)
+              setDiff({ path: selectedPath, patch: result.patch });
+          });
+    request
+      .catch((err) => {
+        if (!cancelled)
+          setFileError(
+            err instanceof Error ? err.message : "Could not load file.",
+          );
+      })
+      .finally(() => {
+        if (!cancelled) setFileLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedId, selectedPath, viewMode]);
+
+  useEffect(() => {
+    if (selectedLine && fileContent !== undefined)
+      codePane.current
+        ?.querySelector(`[data-line="${selectedLine}"]`)
+        ?.scrollIntoView({ block: "center" });
+  }, [fileContent, selectedLine]);
 
   useEffect(() => {
     if (!repositories.some((repo) => repo.repositoryId === selectedId)) {
@@ -1169,21 +1215,17 @@ function RepositoryExplorer({
     }
   };
 
-  const openFile = async (path: string, line?: number) => {
-    try {
-      await openExplorerFile(selectedId, path, line);
-      setError(undefined);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not open file.");
-    }
+  const openFile = (path: string, line?: number) => {
+    setSelectedPath(path);
+    setSelectedLine(line);
+    setViewMode("source");
+    setHits([]);
   };
 
-  const showDiff = async (path: string) => {
-    try {
-      setDiff({ path, patch: (await getExplorerDiff(selectedId, path)).patch });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not read diff.");
-    }
+  const showDiff = (path: string) => {
+    setSelectedPath(path);
+    setViewMode("changes");
+    setHits([]);
   };
 
   const renderDirectory = (path: string, depth = 0): ReactNode => (
@@ -1195,7 +1237,7 @@ function RepositoryExplorer({
           <div key={entry.path}>
             <button
               type="button"
-              className="explorerRow"
+              className={`explorerRow ${selectedPath === entry.path ? "selected" : ""}`}
               style={{ paddingLeft: 8 + depth * 16 }}
               onClick={() =>
                 entry.kind === "directory"
@@ -1209,11 +1251,11 @@ function RepositoryExplorer({
               }}
             >
               <span
-                className={
-                  entry.kind === "directory" ? "folderGlyph" : "fileGlyph"
-                }
+                className={`treeIcon ${entry.kind === "directory" ? "treeFolder" : "treeFile"}`}
               >
-                {entry.kind === "directory" ? (isExpanded ? "▾" : "▸") : "·"}
+                {entry.kind === "directory" && (
+                  <span className={`treeCaret ${isExpanded ? "open" : ""}`} />
+                )}
               </span>
               <span>{entryName}</span>
               {entry.indexed && <span className="indexedDot" title="Indexed" />}
@@ -1245,6 +1287,21 @@ function RepositoryExplorer({
 
   return (
     <div className="repositoryExplorer">
+      <div className="explorerHead">
+        <div>
+          <span className="kicker">EXPLORER</span>
+          <strong>
+            {
+              repositories.find((repo) => repo.repositoryId === selectedId)
+                ?.name
+            }
+          </strong>
+          <span className="explorerRoot">
+            Local workspace · changes stay on this device
+          </span>
+        </div>
+        <span className="explorerMode">LOCAL INDEX</span>
+      </div>
       <div className="explorerToolbar">
         <label>
           <span>Repository</span>
@@ -1256,6 +1313,7 @@ function RepositoryExplorer({
               setExpanded(new Set([""]));
               setHits([]);
               setDiff(undefined);
+              setSelectedPath("");
             }}
           >
             {repositories.map((repo) => (
@@ -1297,7 +1355,12 @@ function RepositoryExplorer({
         <div className="explorerDetails">
           {hits.length > 0 ? (
             <>
-              <h3>Search results</h3>
+              <div className="inspectorHeader">
+                <div>
+                  <span className="kicker">SEARCH RESULTS</span>
+                  <h3>{hits.length} matches</h3>
+                </div>
+              </div>
               {hits.map((hit) => (
                 <button
                   type="button"
@@ -1313,24 +1376,124 @@ function RepositoryExplorer({
                 </button>
               ))}
             </>
-          ) : diff ? (
+          ) : selectedPath ? (
             <>
-              <div className="diffHeader">
-                <h3>{diff.path}</h3>
-                <button type="button" onClick={() => setDiff(undefined)}>
+              <div className="fileTabBar">
+                <span className="fileTab" title={selectedPath}>
+                  <NavIcon name="code" />
+                  {selectedPath.split("/").pop()}
+                </span>
+                <button
+                  type="button"
+                  className="editorAction"
+                  onClick={() =>
+                    void openExplorerFile(
+                      selectedId,
+                      selectedPath,
+                      selectedLine,
+                    ).catch((err) =>
+                      setError(
+                        err instanceof Error
+                          ? err.message
+                          : "Could not open editor.",
+                      ),
+                    )
+                  }
+                >
+                  Open in editor
+                </button>
+                <button
+                  type="button"
+                  className="editorAction"
+                  aria-label="Close file"
+                  onClick={() => setSelectedPath("")}
+                >
                   Close
                 </button>
               </div>
-              <pre className="diffView">
-                {diff.patch || "No working-tree diff."}
-              </pre>
+              <div className="fileBreadcrumb">
+                <span title={selectedPath}>
+                  {selectedPath.split("/").join(" / ")}
+                </span>
+                <div className="fileViewSwitch" aria-label="File view">
+                  <button
+                    type="button"
+                    aria-pressed={viewMode === "source"}
+                    onClick={() => setViewMode("source")}
+                  >
+                    Source
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={viewMode === "changes"}
+                    onClick={() => setViewMode("changes")}
+                  >
+                    Changes
+                  </button>
+                </div>
+              </div>
+              <div
+                className="codePane"
+                ref={codePane}
+                aria-busy={fileLoading}
+                tabIndex={0}
+                aria-label={`${viewMode === "source" ? "Source" : "Changes"} for ${selectedPath}`}
+              >
+                {fileLoading ? (
+                  <div className="fileMessage" role="status">
+                    Loading {viewMode}…
+                  </div>
+                ) : fileError ? (
+                  <div className="fileMessage" role="alert">
+                    {fileError}
+                  </div>
+                ) : viewMode === "source" ? (
+                  <pre className="sourceCode">
+                    {(fileContent ?? "").split("\n").map((line, index) => (
+                      <div
+                        key={index}
+                        data-line={index + 1}
+                        className={`codeLine ${selectedLine === index + 1 ? "highlightedLine" : ""}`}
+                      >
+                        <span className="lineNumber" aria-hidden="true">
+                          {index + 1}
+                        </span>
+                        <code>{line || " "}</code>
+                      </div>
+                    ))}
+                  </pre>
+                ) : diff?.patch ? (
+                  <pre className="sourceCode diffCode">
+                    {diff.patch.split("\n").map((line, index) => (
+                      <div
+                        key={index}
+                        className={`codeLine ${line.startsWith("+") ? "diffAdded" : line.startsWith("-") ? "diffRemoved" : line.startsWith("@@") ? "diffHunk" : ""}`}
+                      >
+                        <code>{line || " "}</code>
+                      </div>
+                    ))}
+                  </pre>
+                ) : (
+                  <div className="fileMessage">
+                    No working-tree changes for this file.
+                  </div>
+                )}
+              </div>
+              <div className="editorStatus">
+                <span>
+                  {viewMode === "source" && fileContent !== undefined
+                    ? `${fileContent.split("\n").length} lines`
+                    : "Working tree"}
+                </span>
+                <span>Read only · UTF-8</span>
+              </div>
             </>
           ) : (
             <div className="explorerDetailEmpty">
               <strong>Inspect repository context</strong>
               <span>
-                Select a file to open it in VS Code. Search files or symbols to
-                jump directly to source.
+                Select a file to read its source here. Switch to Changes to
+                review its working-tree diff.
               </span>
             </div>
           )}
@@ -1387,11 +1550,9 @@ function NavIcon({ name }: { name: string }) {
     ),
     settings: (
       <>
-        <circle cx="12" cy="12" r="3" />
-        <path
-          d="m19.4 15 .1.1 1.4 1.1-1.4 2.4-1.7-.6a8 8 0 0 1-1.8 1l-.3 1.8h-2.8l-.3-1.8a8 8 0 0 1-1.8-1l-1.7.6-1.4-2.4 1.4-1.1a7 7 0 0 1 0-2l-1.4-1.1 1.4-2.4 1.7.6a8 8 0 0 1 1.8-1l.3-1.8h2.8l.3 1.8a8 8 0 0 1 1.8 1l1.7-.6 1.4 2.4-1.4 1.1a7 7 0 0 1 0 2Z"
-          transform="translate(-1 -1) scale(1.08)"
-        />
+        <path d="M4 7h10m4 0h2M4 17h3m4 0h9" />
+        <circle cx="16" cy="7" r="2" />
+        <circle cx="9" cy="17" r="2" />
       </>
     ),
     search: (

@@ -112,8 +112,8 @@ export function IntelligencePanel() {
     <section className="page intelligencePage">
       <div className="pageHeader">
         <div>
-          <span className="kicker">LOCAL INTELLIGENCE</span>
-          <h1>Engineering analysis</h1>
+          <span className="kicker">LOCAL INTELLIGENCE / TASK BUILDER</span>
+          <h1>Turn context into a task</h1>
           <p>
             Turn a technical discussion into a small, evidence-linked change
             proposal. Source and notes stay on this machine.
@@ -161,7 +161,7 @@ export function IntelligencePanel() {
       )}
 
       {models && (
-        <article className="panel runtimeStatus">
+        <article className="panel runtimeStatus runtimeDock">
           <div className="panelHeader">
             <div>
               <span className="kicker">DEVICE PROFILE</span>
@@ -206,9 +206,16 @@ export function IntelligencePanel() {
       )}
 
       <form
-        className="panel analysisForm"
+        className="panel analysisForm analysisComposer"
         onSubmit={(event) => void analyze(event)}
       >
+        <div className="composerHeader">
+          <div>
+            <span className="kicker">NEW TASK</span>
+            <h2>Describe the work</h2>
+          </div>
+          <span className="composerHint">Evidence-linked · local only</span>
+        </div>
         <label htmlFor="technical-discussion">Technical discussion</label>
         <textarea
           id="technical-discussion"

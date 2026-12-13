@@ -33,6 +33,8 @@ const desktopApi = {
     ipcRenderer.invoke("desktop:explorer-search", input),
   getExplorerDiff: (input: ExplorerFileRequest) =>
     ipcRenderer.invoke("desktop:explorer-diff", input),
+  getExplorerContent: (input: ExplorerFileRequest) =>
+    ipcRenderer.invoke("desktop:explorer-content", input),
   startSession: (title: string) =>
     ipcRenderer.invoke("desktop:session-start", title),
   stopSession: () => ipcRenderer.invoke("desktop:session-stop"),

@@ -28,6 +28,7 @@ import {
   ExplorerSearchRequestSchema,
   ExplorerFileRequestSchema,
   ExplorerDiffSchema,
+  ExplorerContentSchema,
 } from "@omi/contracts";
 import { retrieveTemporalEvidence } from "@omi/context-engine";
 import { createIntelligenceRuntime } from "./intelligence";
@@ -814,7 +815,7 @@ export async function startLocalAgentServer(
       return;
     }
     const explorerFile =
-      /^\/api\/v1\/repositories\/([0-9a-f-]{36})\/explorer\/file$/i.exec(
+      /^\/api\/v1\/repositories\/([0-9a-f-]{36})\/explorer\/(?:file|content)$/i.exec(
         url.pathname,
       );
     if (explorerFile && request.method === "POST") {
@@ -846,6 +847,32 @@ export async function startLocalAgentServer(
       }
       if (!(await lstat(realFile)).isFile()) {
         respond(response, 404, { error: "Repository file not found." });
+        return;
+      }
+      if (url.pathname.endsWith("/content")) {
+        if ((await lstat(realFile)).size > 262144) {
+          respond(response, 413, {
+            error:
+              "Preview supports text files up to 256 KB. Use Open in editor for larger files.",
+          });
+          return;
+        }
+        const bytes = await readFile(realFile);
+        if (bytes.includes(0)) {
+          respond(response, 415, {
+            error: "This is a binary file. Use Open in editor to view it.",
+          });
+          return;
+        }
+        respond(
+          response,
+          200,
+          ExplorerContentSchema.parse({
+            schemaVersion: "1.0",
+            path: parsed.data.path,
+            content: bytes.toString("utf8"),
+          }),
+        );
         return;
       }
       respond(response, 200, { schemaVersion: "1.0", path: realFile });

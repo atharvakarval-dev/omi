@@ -594,6 +594,43 @@ footer {
 .intelligencePage {
   gap: 14px;
 }
+.intelligencePage .pageHeader {
+  max-width: 880px;
+}
+.runtimeDock {
+  background: #171920;
+  border-color: #343746;
+}
+.analysisComposer {
+  background: #1a1b22;
+  border-color: #3b3d4b;
+}
+.composerHeader {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 16px;
+}
+.composerHeader h2 {
+  margin: 5px 0 0;
+}
+.composerHint {
+  color: #9cddbb;
+  font-size: 11px;
+  border: 1px solid #37493f;
+  border-radius: 999px;
+  padding: 6px 9px;
+}
+.intelligencePage .discussionInput {
+  min-height: 170px;
+  background: #121319;
+  border-color: #45485a;
+  font-size: 14px;
+}
+.intelligencePage .repoCheck {
+  background: #171920;
+  border-color: #363947;
+}
 .localAgentConnect,
 .analysisForm,
 .runtimeStatus,

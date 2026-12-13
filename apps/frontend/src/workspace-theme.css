@@ -33,6 +33,277 @@ body {
   display: grid;
   gap: 12px;
 }
+.repositoriesPage .repositoryPageHeader h1 {
+  font-size: 28px;
+  letter-spacing: -0.025em;
+  margin: 0 0 6px;
+}
+.content:has(.repositoriesPage) {
+  padding: 24px 28px;
+}
+.repositoriesPage .repositoryPageHeader .kicker {
+  display: none;
+}
+.repositoriesPage .repositoryPageHeader p {
+  font-size: 13px;
+  margin: 0;
+}
+.repositoriesPage .listPanel {
+  padding: 0;
+  overflow: hidden;
+  border-radius: 12px;
+}
+.repositoriesPage .listPanel > .panelHeader {
+  display: none;
+}
+.repositoriesPage .explorerHead {
+  padding: 14px 16px 0;
+}
+.repositoriesPage .explorerHead .kicker {
+  display: none;
+}
+.repositoriesPage .explorerRoot {
+  color: var(--color-fog);
+}
+.repositoriesPage .explorerToolbar {
+  padding: 0 16px 12px;
+  flex-wrap: wrap;
+}
+.repositoriesPage .explorerLayout {
+  border: 0;
+  border-top: 1px solid var(--color-graphite);
+  border-radius: 0;
+  min-height: 320px;
+  height: calc(100dvh - 346px);
+}
+.repositoriesPage .explorerTree {
+  max-height: none;
+  padding: 8px 0;
+  min-width: 0;
+}
+.repositoriesPage .explorerRow {
+  min-height: 29px;
+  font:
+    12px/1.5 "Segoe UI",
+    sans-serif;
+  padding-right: 10px;
+}
+.repositoriesPage .explorerRow > span:nth-child(2) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.repositoriesPage .explorerDetails {
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: #15161c;
+}
+.fileTabBar {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 8px;
+  background: #1b1d25;
+  border-bottom: 1px solid var(--color-graphite);
+  min-height: 42px;
+  padding-right: 10px;
+}
+.fileTab {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 16px;
+  background: #15161c;
+  border-right: 1px solid var(--color-graphite);
+  font-size: 12px;
+  min-width: 0;
+  margin-right: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fileTab svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  color: var(--workspace-lilac);
+}
+.editorAction {
+  border: 0;
+  background: transparent;
+  color: var(--color-fog);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  padding: 6px;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+.editorAction:hover {
+  background: var(--color-obsidian);
+  color: var(--color-paper);
+}
+.fileBreadcrumb {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  border-bottom: 1px solid #272a34;
+  color: var(--color-fog);
+  font-size: 11px;
+}
+.fileBreadcrumb > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fileViewSwitch {
+  display: flex;
+  flex: none;
+  padding: 2px;
+  gap: 2px;
+  border-radius: 6px;
+  background: #23252e;
+}
+.fileViewSwitch button {
+  border: 0;
+  border-radius: 4px;
+  color: var(--color-fog);
+  background: transparent;
+  font: inherit;
+  padding: 5px 10px;
+  cursor: pointer;
+}
+.fileViewSwitch button[aria-pressed="true"] {
+  background: #3c4050;
+  color: var(--color-paper);
+}
+.codePane {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-gutter: stable;
+}
+.sourceCode {
+  margin: 0;
+  padding: 14px 0 24px;
+  font:
+    12px/1.8 Consolas,
+    "Cascadia Code",
+    monospace;
+  color: #d4d8e4;
+  tab-size: 2;
+  min-width: max-content;
+}
+.codeLine {
+  display: flex;
+  min-height: 21px;
+  padding-right: 24px;
+}
+.codeLine code {
+  font: inherit;
+  white-space: pre;
+}
+.lineNumber {
+  user-select: none;
+  flex: 0 0 50px;
+  padding: 0 15px 0 8px;
+  text-align: right;
+  color: #8e93a6;
+  font-variant-numeric: tabular-nums;
+}
+.highlightedLine {
+  background: #303245;
+}
+.diffCode .codeLine {
+  padding-left: 18px;
+}
+.diffAdded {
+  background: #19352a;
+  color: #b9ecc9;
+}
+.diffRemoved {
+  background: #3c252b;
+  color: #f7c1c5;
+}
+.diffHunk {
+  color: #b7b9ff;
+  background: #25273e;
+}
+.fileMessage {
+  padding: 32px;
+  color: var(--color-fog);
+  font-size: 13px;
+  max-width: 60ch;
+  line-height: 1.6;
+}
+.editorStatus {
+  flex: none;
+  display: flex;
+  justify-content: space-between;
+  padding: 7px 12px;
+  border-top: 1px solid var(--color-graphite);
+  color: var(--color-fog);
+  font-size: 10px;
+}
+.repositoriesPage .explorerDetailEmpty {
+  width: auto;
+  padding: 32px;
+  border: 0;
+  gap: 10px;
+}
+@media (max-width: 900px) {
+  .repositoriesPage .explorerLayout {
+    grid-template-columns: 190px minmax(0, 1fr);
+  }
+  .fileTabBar {
+    flex-wrap: wrap;
+  }
+}
+@media (max-width: 620px) {
+  .repositoriesPage .explorerLayout {
+    grid-template-columns: minmax(0, 1fr);
+    height: auto;
+  }
+  .repositoriesPage .explorerTree {
+    max-height: 230px;
+    border-bottom: 1px solid var(--color-graphite);
+  }
+  .repositoriesPage .explorerDetails {
+    min-height: 420px;
+    max-height: 600px;
+  }
+}
+.explorerHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 2px 2px 4px;
+}
+.explorerHead > div {
+  display: grid;
+  gap: 3px;
+}
+.explorerHead strong {
+  color: var(--color-bone);
+  font-size: 15px;
+}
+.explorerRoot {
+  color: var(--color-smoke);
+  font-size: 11px;
+}
+.explorerMode {
+  border: 1px solid var(--color-graphite);
+  border-radius: 999px;
+  color: var(--color-pulse-green);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  padding: 5px 8px;
+}
 .explorerToolbar {
   display: flex;
   align-items: end;
@@ -69,7 +340,7 @@ body {
 }
 .explorerLayout {
   display: grid;
-  grid-template-columns: minmax(220px, 38%) minmax(0, 1fr);
+  grid-template-columns: minmax(200px, 26%) minmax(0, 1fr);
   min-height: 420px;
   border: 1px solid var(--color-graphite);
   border-radius: 10px;
@@ -95,6 +366,49 @@ body {
 }
 .explorerRow:hover {
   background: var(--color-obididian, var(--color-obsidian));
+}
+.explorerRow.selected {
+  background: #292b36;
+  color: var(--color-paper);
+  outline: 1px solid #454958;
+  outline-offset: -1px;
+}
+.treeIcon {
+  width: 14px;
+  height: 14px;
+  position: relative;
+  flex: none;
+}
+.treeFile::before {
+  content: "";
+  position: absolute;
+  inset: 3px 4px;
+  border: 1px solid var(--color-smoke);
+  border-radius: 2px;
+}
+.treeFolder::before {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: 4px;
+  width: 10px;
+  height: 7px;
+  border: 1px solid var(--color-fog);
+  border-radius: 2px;
+}
+.treeCaret {
+  position: absolute;
+  left: -6px;
+  top: 5px;
+  width: 0;
+  height: 0;
+  border-top: 4px solid transparent;
+  border-bottom: 4px solid transparent;
+  border-left: 4px solid var(--color-fog);
+}
+.treeCaret.open {
+  transform: rotate(90deg);
+  top: 4px;
 }
 .folderGlyph,
 .fileGlyph {
@@ -163,6 +477,15 @@ body {
 }
 .diffHeader h3 {
   margin: 0;
+}
+.inspectorHeader h3,
+.diffHeader h3 {
+  margin: 3px 0 0;
+}
+.diffMeta {
+  color: var(--color-smoke);
+  font-size: 11px;
+  margin: 8px 0 12px;
 }
 .diffView {
   max-height: 520px;

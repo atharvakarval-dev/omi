@@ -5,6 +5,7 @@ import {
   type ExplorerDirectory,
   type ExplorerSearch,
   type ExplorerDiff,
+  ExplorerContentSchema,
   type DiscussionAnalysisRequest,
   type IntelligenceJob,
   type Readiness,
@@ -175,6 +176,18 @@ export async function openExplorerFile(
     { schemaVersion: "1.0", repositoryId, path, ...(line ? { line } : {}) },
   );
 }
+export async function getExplorerContent(repositoryId: string, path: string) {
+  const body = { schemaVersion: "1.0" as const, repositoryId, path };
+  const result = window.omiDesktop
+    ? await window.omiDesktop.getExplorerContent(body)
+    : await localAgentRequest(
+        `/api/v1/repositories/${encodeURIComponent(repositoryId)}/explorer/content`,
+        "POST",
+        body,
+      );
+  return ExplorerContentSchema.parse(result);
+}
+
 export async function getExplorerDiff(
   repositoryId: string,
   path: string,

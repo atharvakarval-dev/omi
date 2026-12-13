@@ -402,7 +402,7 @@ function registerHandlers(dataDirectory: string): void {
       return agentRequest(`/api/v1/intelligence/jobs/${id}`, method);
     });
   }
-  for (const operation of ["directory", "search", "diff"] as const) {
+  for (const operation of ["directory", "search", "diff", "content"] as const) {
     ipcMain.handle(
       `desktop:explorer-${operation}`,
       (_event, input: unknown) => {

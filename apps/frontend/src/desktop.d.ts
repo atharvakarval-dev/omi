@@ -2,6 +2,7 @@ import type { SessionTimelineEvent } from "@omi/contracts";
 import type {
   DiscussionAnalysisRequest,
   ExplorerDiff,
+  ExplorerContent,
   ExplorerDirectory,
   ExplorerDirectoryRequest,
   ExplorerFileRequest,
@@ -63,6 +64,7 @@ interface OmiDesktopBridge {
   ): Promise<ExplorerDirectory>;
   searchExplorer(input: ExplorerSearchRequest): Promise<ExplorerSearch>;
   getExplorerDiff(input: ExplorerFileRequest): Promise<ExplorerDiff>;
+  getExplorerContent(input: ExplorerFileRequest): Promise<ExplorerContent>;
   startSession(title: string): Promise<DesktopSessionInfo>;
   stopSession(): Promise<DesktopSessionInfo | null>;
   deleteSession(sessionId: string): Promise<boolean>;
