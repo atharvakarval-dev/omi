@@ -28,7 +28,7 @@ import type {
   IntelligenceOptions,
 } from "./intelligence-engine";
 import { executionPolicy, routeIntent } from "./intent";
-import { projectProfile } from "./project-profile";
+import { describeRepositoryLayout, projectProfile } from "./project-profile";
 
 export interface AssistantContext {
   previousMessage?: string;
@@ -41,9 +41,17 @@ export interface AssistantContext {
     Extract<AssistantResponse, { kind: "execution_result" }>
   >;
 }
-export type AssistantExplorer = (request: AssistantRequest, context: AssistantContext, signal: AbortSignal) => Promise<{
-  text: string; evidence: EvidenceReference[]; readMeeting: boolean; modelId: string;
-  contextTokens: number; estimatedMemoryBytes: number;
+export type AssistantExplorer = (
+  request: AssistantRequest,
+  context: AssistantContext,
+  signal: AbortSignal,
+) => Promise<{
+  text: string;
+  evidence: EvidenceReference[];
+  readMeeting: boolean;
+  modelId: string;
+  contextTokens: number;
+  estimatedMemoryBytes: number;
 }>;
 interface Services extends IntelligenceOptions {
   scheduler: ResourceScheduler;
@@ -230,33 +238,71 @@ export async function respondToAssistant(
       ? context.previousIntent
       : undefined;
   const explicit = routeIntent(message, Boolean(request.meetingSessionId));
+  const normalizedLayoutQuestion = message.toLowerCase().replace(/([a-z])\1+/g, "$1");
+  const layoutQuestion = /\b(?:folder|directory|workspace|repository)\b/.test(normalizedLayoutQuestion) &&
+    /\b(?:structure|layout|tree|hierarchy|organized|organised)\b/.test(normalizedLayoutQuestion);
   let explorationLimit: string | undefined;
-  const explicitAction = explicit && ["CONVERSATION", "IMPLEMENTATION_PLANNING", "CODE_MODIFICATION",
-    "COMMAND_EXECUTION", "MULTI_STEP_AGENT_TASK"].includes(explicit);
+  const explicitAction =
+    explicit &&
+    [
+      "CONVERSATION",
+      "IMPLEMENTATION_PLANNING",
+      "CODE_MODIFICATION",
+      "COMMAND_EXECUTION",
+      "MULTI_STEP_AGENT_TASK",
+    ].includes(explicit);
   if (services.explore && !request.approvedPatch && !explicitAction) {
     try {
       const answer = await services.explore(request, context, signal);
-      const chosenIntent = explicit ?? (answer.evidence.length ? "REPOSITORY_QA" : "GENERAL_QUESTION");
+      const chosenIntent =
+        explicit ??
+        (answer.evidence.length ? "REPOSITORY_QA" : "GENERAL_QUESTION");
       const response: AssistantResponse = answer.readMeeting
-        ? { kind: "meeting_answer", text: answer.text, source: "transcript", excerpts: context.meetingExcerpts ?? [] }
+        ? {
+            kind: "meeting_answer",
+            text: answer.text,
+            source: "transcript",
+            excerpts: context.meetingExcerpts ?? [],
+          }
         : answer.evidence.length
-          ? { kind: chosenIntent === "PROJECT_OVERVIEW" ? "project_overview"
-              : chosenIntent === "DEBUGGING" ? "investigation" : "repository_answer",
-              text: answer.text, evidence: answer.evidence, confidence: "inferred" }
+          ? {
+              kind:
+                chosenIntent === "PROJECT_OVERVIEW"
+                  ? "project_overview"
+                  : chosenIntent === "DEBUGGING"
+                    ? "investigation"
+                    : "repository_answer",
+              text: answer.text,
+              evidence: answer.evidence,
+              confidence: "inferred",
+            }
           : { kind: "conversation", text: answer.text };
       return {
         response,
         execution: {
-          ...executionPolicy(chosenIntent, repositoryIds.length), agentRuntime: "pi",
-          retrieval: answer.readMeeting ? "transcript" : answer.evidence.length ? "scoped_index" : "none",
-          repositoryIds: [...new Set(answer.evidence.map((item) => item.repositoryId))],
-          durationMs: Math.round(performance.now() - start), tier: 2,
-          modelId: answer.modelId, contextTokens: answer.contextTokens, estimatedMemoryBytes: answer.estimatedMemoryBytes,
+          ...executionPolicy(chosenIntent, repositoryIds.length),
+          agentRuntime: "pi",
+          retrieval: answer.readMeeting
+            ? "transcript"
+            : answer.evidence.length
+              ? "scoped_index"
+              : "none",
+          repositoryIds: [
+            ...new Set(answer.evidence.map((item) => item.repositoryId)),
+          ],
+          durationMs: Math.round(performance.now() - start),
+          tier: 2,
+          modelId: answer.modelId,
+          contextTokens: answer.contextTokens,
+          estimatedMemoryBytes: answer.estimatedMemoryBytes,
         },
       };
     } catch (error) {
       signal.throwIfAborted();
-      explorationLimit = error instanceof Error ? error.message : "The local tool-capable model was unavailable.";
+      explorationLimit =
+        error instanceof Error
+          ? error.message
+          : "The local tool-capable model was unavailable.";
     }
   }
   const databaseQuestion =
@@ -265,7 +311,7 @@ export async function respondToAssistant(
     );
   let intent =
     explicit ??
-    (databaseQuestion && repositoryIds.length ? "REPOSITORY_QA" : undefined) ??
+    (layoutQuestion || (databaseQuestion && repositoryIds.length) ? "REPOSITORY_QA" : undefined) ??
     (followUp ? priorReadOnly : undefined);
   if (
     !intent &&
@@ -373,6 +419,11 @@ export async function respondToAssistant(
       "This request needs project context.",
       "Select the relevant indexed repository and ask again.",
     );
+  if (layoutQuestion && policy.strategy === "repository") {
+    const text = describeRepositoryLayout(services.database, repositoryIds);
+    if (text) return finish({ kind: "repository_answer", text, evidence: [], confidence: "verified" });
+    return partial("The selected repositories have no indexed paths.", "Index the selected repository to load its folder layout.");
+  }
   if (
     policy.strategy === "overview" ||
     (databaseQuestion && policy.strategy === "repository")
@@ -438,7 +489,10 @@ export async function respondToAssistant(
     return finish({ kind: "implementation_plan", notes: usable });
   }
   if (explorationLimit && !context.transcript)
-    return partial("I couldn’t complete local exploration for this request.", explorationLimit);
+    return partial(
+      "I couldn’t complete local exploration for this request.",
+      explorationLimit,
+    );
 
   const evidence =
     policy.retrieval === "scoped_index"

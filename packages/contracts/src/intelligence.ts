@@ -295,6 +295,6 @@ export const AssistantJobSchema = IntelligenceJobSchema.omit({
   schemaVersion: z.literal("2.0"),
   response: AssistantResponseSchema.nullable(),
   execution: AssistantExecutionSchema.nullable(),
-    activity: z.array(AssistantActivitySchema).max(24).optional(),
+  activity: z.array(AssistantActivitySchema).max(24).optional(),
 });
 export type AssistantJob = z.infer<typeof AssistantJobSchema>;

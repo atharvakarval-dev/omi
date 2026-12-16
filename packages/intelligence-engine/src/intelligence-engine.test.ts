@@ -143,6 +143,9 @@ describe("IntelligenceEngine", () => {
         text: expect.stringContaining("PostgreSQL"),
       });
       expect(JSON.stringify(db.response)).not.toContain("MongoDB");
+      const folders = await ask("okay still tell me about it's folder sstructure");
+      expect(folders.response).toMatchObject({ kind: "repository_answer", text: expect.stringContaining("README.md") });
+      expect(JSON.stringify(folders.response)).not.toContain("Queue");
       await writeFile(
         readme,
         "# Catalog\n\nThe catalog now tracks films available to library members.\n",

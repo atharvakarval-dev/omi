@@ -378,9 +378,12 @@ export function IntelligencePanel({
             <details className="planExecution" open={job.state === "running"}>
               <summary>Agent activity</summary>
               <ol className="planExecutionEvents">
-                {job.activity?.map((item, index) => <li key={index}>
-                  <code>{item.tool}</code><span>{item.status}</span>
-                </li>)}
+                {job.activity?.map((item, index) => (
+                  <li key={index}>
+                    <code>{item.tool}</code>
+                    <span>{item.status}</span>
+                  </li>
+                ))}
               </ol>
             </details>
           )}

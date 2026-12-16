@@ -206,9 +206,10 @@ export async function scanRepository(
         }
       }
       if (
-        /^(?:readme(?:\.[^/]+)?|architecture\.md|package\.json|schema\.prisma|(?:docker-)?compose\.ya?ml)$/i.test(
+        (/^(?:readme(?:\.[^/]+)?|architecture\.md|package\.json|schema\.prisma|(?:docker-)?compose\.ya?ml|pyproject\.toml|requirements\.txt|cargo\.toml|go\.mod|pom\.xml|build\.gradle(?:\.kts)?)$/i.test(
           entry.name,
-        ) &&
+        ) ||
+          /\.(?:py|rs|go|java|kt|cs|swift|rb|c|cpp|h)$/i.test(entry.name)) &&
         relativePath.split("/").length <= 5 &&
         projectDocuments.length < 512 &&
         (await stat(absolute)).size <= 128_000

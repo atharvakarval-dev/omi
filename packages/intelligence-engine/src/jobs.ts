@@ -93,7 +93,11 @@ export class IntelligenceJobStore {
       .get(id) as { result: string | null } | undefined;
     if (!row) return undefined;
     const { result, ...job } = row;
-    const events = this.database.prepare("SELECT event_json FROM assistant_activity WHERE job_id=? ORDER BY rowid LIMIT 24").all(id) as { event_json: string }[];
+    const events = this.database
+      .prepare(
+        "SELECT event_json FROM assistant_activity WHERE job_id=? ORDER BY rowid LIMIT 24",
+      )
+      .all(id) as { event_json: string }[];
     return AssistantJobSchema.parse({
       ...job,
       schemaVersion: "2.0",
@@ -104,7 +108,9 @@ export class IntelligenceJobStore {
     });
   }
   appendActivity(jobId: string, event: AssistantActivity): void {
-    this.database.prepare("INSERT INTO assistant_activity(job_id,event_json) VALUES(?,?)").run(jobId, JSON.stringify(event));
+    this.database
+      .prepare("INSERT INTO assistant_activity(job_id,event_json) VALUES(?,?)")
+      .run(jobId, JSON.stringify(event));
   }
   assistantRequest(id: string): AssistantRequest | undefined {
     const row = this.database
@@ -234,9 +240,14 @@ export class IntelligenceJobRunner {
       approvedPatch: undefined,
     });
     this.enqueue(job.id, async (signal) => {
-      const result = await this.engine.respond(request, {
-        ...context, onActivity: (event) => this.store.appendActivity(job.id, event),
-      }, signal);
+      const result = await this.engine.respond(
+        request,
+        {
+          ...context,
+          onActivity: (event) => this.store.appendActivity(job.id, event),
+        },
+        signal,
+      );
       signal.throwIfAborted();
       this.store.completeAssistant(job.id, result);
     });

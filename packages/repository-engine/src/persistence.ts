@@ -331,6 +331,19 @@ export class RepositoryDatabase {
         .get(repositoryId) as { id: string } | undefined
     )?.id;
   }
+
+  listSnapshotEntries(snapshotId: string, directory: string, limit: number): string[] {
+    const prefix = directory ? directory + "/" : "";
+    const rows = this.db.prepare(`
+      WITH paths AS (SELECT relative_path FROM snapshot_files WHERE snapshot_id=?
+        UNION SELECT relative_path FROM project_documents WHERE snapshot_id=?),
+      entries AS (SELECT substr(relative_path, length(?) + 1) AS suffix FROM paths
+        WHERE substr(relative_path, 1, length(?))=?)
+      SELECT DISTINCT CASE WHEN instr(suffix,'/')>0 THEN substr(suffix,1,instr(suffix,'/')) ELSE suffix END AS name
+      FROM entries ORDER BY name LIMIT ?
+    `).all(snapshotId, snapshotId, prefix, prefix, prefix, limit) as { name: string }[];
+    return rows.map((row) => row.name);
+  }
   getDb(): DatabaseSync {
     return this.db;
   }

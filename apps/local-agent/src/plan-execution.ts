@@ -614,8 +614,9 @@ export class PlanExecutionWorker {
       });
       const outputBudget = Math.min(1200, Math.floor(contextTokens / 3));
       if (
-        !(provider instanceof OllamaProvider) && Math.ceil(Buffer.byteLength(prompt, "utf8") / 3) + outputBudget + 320 >
-        contextTokens
+        !(provider instanceof OllamaProvider) &&
+        Math.ceil(Buffer.byteLength(prompt, "utf8") / 3) + outputBudget + 320 >
+          contextTokens
       )
         throw new PlanExecutionError(
           503,
@@ -633,11 +634,23 @@ export class PlanExecutionWorker {
           );
           if (provider instanceof OllamaProvider) {
             const result = await runPiExploration({
-              database: this.options.database, repositoryIds: [], modelId: model.id, contextTokens,
-              signal: runSignal, message: approved.userRequest, implementation: { plan: approved.planText, baseline },
+              database: this.options.database,
+              repositoryIds: [],
+              modelId: model.id,
+              contextTokens,
+              signal: runSignal,
+              message: approved.userRequest,
+              implementation: { plan: approved.planText, baseline },
               generate: (request) => provider.generateAgent(request),
-              onActivity: ({tool, status}) => emit(status === "running" ? "tool.started" :
-                status === "completed" ? "tool.completed" : "tool.failed", tool.replaceAll("_", " ")),
+              onActivity: ({ tool, status }) =>
+                emit(
+                  status === "running"
+                    ? "tool.started"
+                    : status === "completed"
+                      ? "tool.completed"
+                      : "tool.failed",
+                  tool.replaceAll("_", " "),
+                ),
             });
             return { edits: result.edits };
           }
