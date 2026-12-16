@@ -15,7 +15,11 @@ import { newQuickJSWASMModuleFromVariant } from "quickjs-emscripten-core";
 const quickJsEngine = newQuickJSWASMModuleFromVariant(variant);
 
 // No inherited Git index, object directory, external diff or configuration overrides.
-export function runLocalGit(cwd: string, args: string[], input?: Buffer | string): Buffer {
+export function runLocalGit(
+  cwd: string,
+  args: string[],
+  input?: Buffer | string,
+): Buffer {
   const binary = process.platform === "win32" ? "git.exe" : "git";
   const gitPath = (process.env.PATH ?? "")
     .split(delimiter)
@@ -42,7 +46,7 @@ export function runLocalGit(cwd: string, args: string[], input?: Buffer | string
         GIT_CONFIG_GLOBAL: "/dev/null",
         GIT_OPTIONAL_LOCKS: "0",
         GIT_NO_LAZY_FETCH: "1",
-      GIT_ALLOW_PROTOCOL: args[0] === "clone" ? "file" : "",
+        GIT_ALLOW_PROTOCOL: args[0] === "clone" ? "file" : "",
       },
       timeout: 10000,
       maxBuffer: 2 * 1024 * 1024,

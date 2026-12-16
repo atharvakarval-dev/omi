@@ -7,7 +7,7 @@ const rules: ReadonlyArray<readonly [AssistantIntent, RegExp]> = [
   ],
   [
     "PROJECT_OVERVIEW",
-    /\b(?:what (?:is|does) (?:this|the|our) (?:project|repo(?:sitory)?|app)(?:\s+(?:about|do))?|(?:describe|introduce|summari[sz]e|give me an overview of|walk me through) (?:this|the|our) (?:project|repo(?:sitory)?|app))\b/i,
+    /\b(?:what (?:is|does) (?:this|the|our) (?:project|repo(?:sitory)?|app)(?:\s+(?:about|do))?|(?:tell me about|describe|introduce|summari[sz]e|give me an overview of|walk me through) (?:this|the|our) (?:project|repo(?:sitory)?|app))\b/i,
   ],
   [
     "MEETING_ACTION_EXTRACTION",

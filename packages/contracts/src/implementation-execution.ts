@@ -28,17 +28,30 @@ export const ImplementationEditsSchema = z
       .max(12),
   })
   .strict();
-const sourcePath = z.string().max(240).regex(/^(?:apps|packages)\/[a-z0-9_-]+\/src\/(?:[a-zA-Z0-9_.-]+\/)*[a-zA-Z0-9_.-]+\.(?:tsx?|mts|cts)$/)
-  .refine((path) => !path.split("/").some((part) => part === "." || part === ".."));
+const sourcePath = z
+  .string()
+  .max(240)
+  .regex(
+    /^(?:apps|packages)\/[a-z0-9_-]+\/src\/(?:[a-zA-Z0-9_.-]+\/)*[a-zA-Z0-9_.-]+\.(?:tsx?|mts|cts)$/,
+  )
+  .refine(
+    (path) => !path.split("/").some((part) => part === "." || part === ".."),
+  );
 export const TypeScriptImplementationScopeSchema = z.object({
   kind: z.literal("pnpm-typescript"),
   schemaVersion: z.literal("1.0"),
   baseCommit: z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/),
   packageName: z.string().regex(/^@omi\/[a-z0-9-]+$/),
   writable: z.array(sourcePath).min(1).max(12),
-  tests: z.tuple([z.literal("build"), z.literal("typecheck"), z.literal("test")]),
+  tests: z.tuple([
+    z.literal("build"),
+    z.literal("typecheck"),
+    z.literal("test"),
+  ]),
 });
-export type TypeScriptImplementationScope = z.infer<typeof TypeScriptImplementationScopeSchema>;
+export type TypeScriptImplementationScope = z.infer<
+  typeof TypeScriptImplementationScopeSchema
+>;
 export const ImplementationApprovalPreviewSchema = z.object({
   schemaVersion: z.literal("2.0"),
   repositoryId: z.string().uuid(),

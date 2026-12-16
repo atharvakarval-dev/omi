@@ -7,3 +7,4 @@ allowBuilds:
   electron: true
   electron-winstaller: true
   msgpackr-extract: false
+  protobufjs: false

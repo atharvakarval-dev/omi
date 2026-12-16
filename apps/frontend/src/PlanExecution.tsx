@@ -171,7 +171,12 @@ export function PlanExecution({
               <code>{preview.value.scope.baseCommit.slice(0, 12)}</code>
             </p>
             <p>Editable files · {preview.value.scope.writable.join(", ")}</p>
-            <p>Verification · {preview.value.scope.tests.join(", ")}</p>
+            <p>
+              Verification ·{" "}
+              {"kind" in preview.value.scope
+                ? `offline install, dependency build, ${preview.value.scope.packageName} typecheck and tests`
+                : preview.value.scope.tests.join(", ")}
+            </p>
             <p>
               Omi will work in an isolated Git checkout and leave your current
               changes in place.

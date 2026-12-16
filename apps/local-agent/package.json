@@ -20,17 +20,20 @@
     "start": "node dist/omi-agent.cjs"
   },
   "dependencies": {
-    "@omi/contracts": "workspace:*",
-    "@omi/repository-engine": "workspace:*",
+    "@earendil-works/pi-agent-core": "1.10.0",
+    "@earendil-works/pi-ai": "1.10.0",
+    "@earendil-works/pi-schema": "1.10.0",
+    "@omi/ai-providers": "workspace:*",
+    "@omi/artifact-store": "workspace:*",
     "@omi/context-engine": "workspace:*",
     "@omi/context-fusion": "workspace:*",
-    "@omi/artifact-store": "workspace:*",
-    "@omi/ai-providers": "workspace:*",
+    "@omi/contracts": "workspace:*",
+    "@omi/execution-harness": "workspace:*",
     "@omi/intelligence-engine": "workspace:*",
-    "@omi/transcription-engine": "workspace:*",
     "@omi/model-runtime": "workspace:*",
-    "@omi/visual-engine": "workspace:*",
-    "@omi/execution-harness": "workspace:*"
+    "@omi/repository-engine": "workspace:*",
+    "@omi/transcription-engine": "workspace:*",
+    "@omi/visual-engine": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^24.10.0",

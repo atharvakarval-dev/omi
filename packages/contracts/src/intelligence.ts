@@ -258,6 +258,7 @@ export type AssistantSingleResponse = z.infer<
 >;
 
 export const AssistantExecutionSchema = z.object({
+  agentRuntime: z.literal("pi").optional(),
   intent: AssistantIntentSchema,
   strategy: z.enum([
     "conversation",
@@ -282,6 +283,11 @@ export const AssistantExecutionSchema = z.object({
   steps: z.array(AssistantIntentSchema).min(2).max(4).optional(),
 });
 export type AssistantExecution = z.infer<typeof AssistantExecutionSchema>;
+export const AssistantActivitySchema = z.object({
+  tool: z.string().max(50),
+  status: z.enum(["running", "completed", "failed"]),
+});
+export type AssistantActivity = z.infer<typeof AssistantActivitySchema>;
 export const AssistantJobSchema = IntelligenceJobSchema.omit({
   schemaVersion: true,
   notes: true,
@@ -289,5 +295,6 @@ export const AssistantJobSchema = IntelligenceJobSchema.omit({
   schemaVersion: z.literal("2.0"),
   response: AssistantResponseSchema.nullable(),
   execution: AssistantExecutionSchema.nullable(),
+    activity: z.array(AssistantActivitySchema).max(24).optional(),
 });
 export type AssistantJob = z.infer<typeof AssistantJobSchema>;

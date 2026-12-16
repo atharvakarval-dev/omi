@@ -14,6 +14,7 @@ import {
   type EngineeringNotesPage,
   type IntelligenceJob,
   type IntelligenceJobState,
+  type AssistantActivity,
 } from "@omi/contracts";
 import type { IntelligenceEngine } from "./intelligence-engine";
 import type { AssistantContext } from "./assistant";
@@ -25,6 +26,9 @@ export class IntelligenceJobStore {
     );
     database.exec(
       "CREATE TABLE IF NOT EXISTS assistant_job_results(job_id TEXT PRIMARY KEY REFERENCES intelligence_jobs(id) ON DELETE CASCADE,result_json TEXT NOT NULL)",
+    );
+    database.exec(
+      "CREATE TABLE IF NOT EXISTS assistant_activity(job_id TEXT NOT NULL REFERENCES intelligence_jobs(id) ON DELETE CASCADE,event_json TEXT NOT NULL)",
     );
     database
       .prepare(
@@ -89,13 +93,18 @@ export class IntelligenceJobStore {
       .get(id) as { result: string | null } | undefined;
     if (!row) return undefined;
     const { result, ...job } = row;
+    const events = this.database.prepare("SELECT event_json FROM assistant_activity WHERE job_id=? ORDER BY rowid LIMIT 24").all(id) as { event_json: string }[];
     return AssistantJobSchema.parse({
       ...job,
       schemaVersion: "2.0",
       response: null,
       execution: null,
+      activity: events.map((event) => JSON.parse(event.event_json)),
       ...(result ? JSON.parse(result) : {}),
     });
+  }
+  appendActivity(jobId: string, event: AssistantActivity): void {
+    this.database.prepare("INSERT INTO assistant_activity(job_id,event_json) VALUES(?,?)").run(jobId, JSON.stringify(event));
   }
   assistantRequest(id: string): AssistantRequest | undefined {
     const row = this.database
@@ -225,7 +234,9 @@ export class IntelligenceJobRunner {
       approvedPatch: undefined,
     });
     this.enqueue(job.id, async (signal) => {
-      const result = await this.engine.respond(request, context, signal);
+      const result = await this.engine.respond(request, {
+        ...context, onActivity: (event) => this.store.appendActivity(job.id, event),
+      }, signal);
       signal.throwIfAborted();
       this.store.completeAssistant(job.id, result);
     });

@@ -51,6 +51,7 @@ describe("IntelligenceEngine", () => {
   it.each([
     ["Hi Omi", "CONVERSATION", "conversation"],
     ["Tell me what is this project about", "PROJECT_OVERVIEW", "overview"],
+    ["tell me about this project", "PROJECT_OVERVIEW", "overview"],
     ["Explain this function", "CODE_EXPLANATION", "repository"],
     ["Why is this API failing?", "DEBUGGING", "investigation"],
     ["Fix this API", "CODE_MODIFICATION", "execution"],
@@ -117,7 +118,7 @@ describe("IntelligenceEngine", () => {
           {},
           new AbortController().signal,
         );
-      const overview = await ask("What is this project about?");
+      const overview = await ask("tell me about this project");
       expect(overview.execution).toMatchObject({
         tier: 0,
         planning: false,
