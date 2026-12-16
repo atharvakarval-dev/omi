@@ -374,6 +374,16 @@ export function IntelligencePanel({
             </p>
           </header>
           {job?.error && <p className="intelligenceNotice">{job.error}</p>}
+          {job?.schemaVersion === "2.0" && Boolean(job.activity?.length) && (
+            <details className="planExecution" open={job.state === "running"}>
+              <summary>Agent activity</summary>
+              <ol className="planExecutionEvents">
+                {job.activity?.map((item, index) => <li key={index}>
+                  <code>{item.tool}</code><span>{item.status}</span>
+                </li>)}
+              </ol>
+            </details>
+          )}
           {job?.schemaVersion === "1.0" &&
             job.state === "completed" &&
             !notes.length && (

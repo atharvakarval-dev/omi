@@ -23,6 +23,8 @@ import {
   verifyTypeScriptEdits,
 } from "@omi/execution-harness";
 import type { InferenceProvider } from "@omi/ai-providers";
+import { OllamaProvider } from "@omi/ai-providers";
+import { runPiExploration } from "./pi-exploration";
 import type { IntelligenceJobRunner } from "@omi/intelligence-engine";
 import type { RepositoryDatabase } from "@omi/repository-engine";
 import {
@@ -597,8 +599,9 @@ export class PlanExecutionWorker {
         "kind" in scope
           ? readTypeScriptBaseline(approved.repositoryPath, scope)
           : readImplementationBaseline(approved.repositoryPath, scope);
-      for (const file of baseline)
-        emit("file.read", "Read committed source.", file.path);
+      if (!(provider instanceof OllamaProvider))
+        for (const file of baseline)
+          emit("file.read", "Read committed source.", file.path);
       emit(
         "tool.completed",
         "Approved source and verification modules loaded.",
@@ -611,7 +614,7 @@ export class PlanExecutionWorker {
       });
       const outputBudget = Math.min(1200, Math.floor(contextTokens / 3));
       if (
-        Math.ceil(Buffer.byteLength(prompt, "utf8") / 3) + outputBudget + 320 >
+        !(provider instanceof OllamaProvider) && Math.ceil(Buffer.byteLength(prompt, "utf8") / 3) + outputBudget + 320 >
         contextTokens
       )
         throw new PlanExecutionError(
@@ -628,6 +631,16 @@ export class PlanExecutionWorker {
             "model.ready",
             `Generating scoped edits with ${model.id}.`,
           );
+          if (provider instanceof OllamaProvider) {
+            const result = await runPiExploration({
+              database: this.options.database, repositoryIds: [], modelId: model.id, contextTokens,
+              signal: runSignal, message: approved.userRequest, implementation: { plan: approved.planText, baseline },
+              generate: (request) => provider.generateAgent(request),
+              onActivity: ({tool, status}) => emit(status === "running" ? "tool.started" :
+                status === "completed" ? "tool.completed" : "tool.failed", tool.replaceAll("_", " ")),
+            });
+            return { edits: result.edits };
+          }
           const generated = await provider.generate({
             modelId: model.id,
             contextTokens,

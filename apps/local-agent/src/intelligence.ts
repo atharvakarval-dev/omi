@@ -9,7 +9,7 @@ import {
   IntelligenceJobRunner,
   IntelligenceJobStore,
 } from "@omi/intelligence-engine";
-import { profileHardware, ResourceScheduler } from "@omi/model-runtime";
+import { profileHardware, ResourceScheduler, requiredAvailableMemory, selectModelForTask } from "@omi/model-runtime";
 import { LocalArtifactStore } from "@omi/artifact-store";
 import {
   TranscriptionEngine,
@@ -23,6 +23,7 @@ import {
 import { mapVisualTextToRepositories } from "./visual-mapping";
 import { ContextFusionEngine } from "@omi/context-fusion";
 import { PlanExecutionWorker } from "./plan-execution";
+import { runPiExploration } from "./pi-exploration";
 
 export function createIntelligenceRuntime(
   databasePath = defaultRepositoryDatabasePath(),
@@ -66,6 +67,26 @@ export function createIntelligenceRuntime(
     scheduler,
     preferredModelId: process.env.OMI_MODEL_ID,
     hardwareProfiler: overrides.hardwareProfiler,
+    explore: provider instanceof OllamaProvider && provider.local ? async (request, context, signal) => {
+      const runSignal = AbortSignal.any([signal, AbortSignal.timeout(120_000)]);
+      const hardware = await (overrides.hardwareProfiler ?? profileHardware)();
+      const models = (await provider.discoverModels(runSignal)).filter((model) => model.local);
+      const { selected, reason } = selectModelForTask(hardware, models, "context-resolution", process.env.OMI_MODEL_ID);
+      if (!selected) throw new Error(reason);
+      const contextTokens = Math.min(selected.contextTokens, models.find((model) => model.id === selected.id)?.contextTokens ?? 4096);
+      const estimatedMemoryBytes = requiredAvailableMemory(selected);
+      const previous = context.previousResponse && "text" in context.previousResponse
+        ? [context.previousMessage, context.previousResponse.text].filter(Boolean).join("\n") : context.previousMessage;
+      const scheduled = await scheduler.schedule("pi-" + randomUUID(), { priority: "interactive", estimatedMemoryBytes, signal: runSignal },
+        async (scheduledSignal) => runPiExploration({
+          database: repositories.getDatabase(), repositoryIds: request.repositoryIds, message: request.message, previous,
+          transcript: context.transcript, modelId: selected.id, contextTokens, signal: scheduledSignal,
+          onActivity: context.onActivity ?? (() => undefined),
+          generate: (generation) => provider.generateAgent(generation),
+        }));
+      if (scheduled.state === "deferred") throw new Error("Available memory is below the local agent’s inference reserve.");
+      return { ...scheduled.value, modelId: selected.id, contextTokens, estimatedMemoryBytes };
+    } : undefined,
   });
   const store = new IntelligenceJobStore(repositories.getDatabase().getDb());
   const jobs = new IntelligenceJobRunner(store, intelligence);
