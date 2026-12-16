@@ -17,7 +17,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "lint": "prettier --check src",
     "test": "vitest run src",
-    "start": "node dist/cli.js"
+    "start": "node dist/omi-agent.cjs"
   },
   "dependencies": {
     "@omi/contracts": "workspace:*",

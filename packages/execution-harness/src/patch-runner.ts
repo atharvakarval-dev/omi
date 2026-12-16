@@ -3,14 +3,19 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
-import { PatchReviewPlanSchema, type PatchReviewPlan } from "@omi/contracts";
+import {
+  PatchReviewPlanSchema,
+  PatchReviewScopeSchema,
+  type PatchReviewScope,
+  type ImplementationReport,
+} from "@omi/contracts";
 import variant from "@jitl/quickjs-singlefile-cjs-release-sync";
 import { newQuickJSWASMModuleFromVariant } from "quickjs-emscripten-core";
 
 const quickJsEngine = newQuickJSWASMModuleFromVariant(variant);
 
 // No inherited Git index, object directory, external diff or configuration overrides.
-function git(cwd: string, args: string[], input?: Buffer | string): Buffer {
+export function runLocalGit(cwd: string, args: string[], input?: Buffer | string): Buffer {
   const binary = process.platform === "win32" ? "git.exe" : "git";
   const gitPath = (process.env.PATH ?? "")
     .split(delimiter)
@@ -37,7 +42,7 @@ function git(cwd: string, args: string[], input?: Buffer | string): Buffer {
         GIT_CONFIG_GLOBAL: "/dev/null",
         GIT_OPTIONAL_LOCKS: "0",
         GIT_NO_LAZY_FETCH: "1",
-        GIT_ALLOW_PROTOCOL: "",
+      GIT_ALLOW_PROTOCOL: args[0] === "clone" ? "file" : "",
       },
       timeout: 10000,
       maxBuffer: 2 * 1024 * 1024,
@@ -46,11 +51,20 @@ function git(cwd: string, args: string[], input?: Buffer | string): Buffer {
     },
   );
 }
+const git = runLocalGit;
 
 export function preparePatchReview(repository: string, rawPlan: unknown) {
   const plan = PatchReviewPlanSchema.parse(rawPlan);
   if (/^GIT binary patch\r?$/m.test(plan.patch) || plan.patch.includes("\0"))
     throw new Error("Expected a text patch.");
+  const root = resolvePatchScope(repository, plan);
+  const digest = createHash("sha256")
+    .update(JSON.stringify([root, plan]))
+    .digest("hex");
+  return { root, plan, digest };
+}
+
+function resolvePatchScope(repository: string, plan: PatchReviewScope) {
   const root = realpathSync(repository);
   if (
     realpathSync(
@@ -70,54 +84,70 @@ export function preparePatchReview(repository: string, rawPlan: unknown) {
     throw new Error(
       "Use distinct module paths and keep test entry points outside the write scope.",
     );
-  const digest = createHash("sha256")
-    .update(JSON.stringify([root, plan]))
-    .digest("hex");
-  return { root, plan, digest };
+  return root;
 }
 
-function snapshot(root: string, scratch: string, plan: PatchReviewPlan) {
+function readModule(root: string, commit: string, path: string): Buffer {
+  const entry = git(root, ["ls-tree", commit, "--", path]).toString();
+  const match = /^100644 blob ([0-9a-f]+)\t/.exec(entry);
+  if (!match)
+    throw new Error("Expected an existing regular JavaScript module: " + path);
+  const bytes = git(root, ["cat-file", "blob", match[1]!]);
+  if (bytes.length > 65536 || bytes.includes(0))
+    throw new Error("Module exceeds the runner's text limits: " + path);
+  return bytes;
+}
+
+export function readImplementationBaseline(
+  repository: string,
+  rawScope: unknown,
+) {
+  const scope = PatchReviewScopeSchema.parse(rawScope);
+  const root = resolvePatchScope(repository, scope);
+  return scope.modules.map((path) => ({
+    path,
+    source: new TextDecoder("utf-8", { fatal: true }).decode(
+      readModule(root, scope.baseCommit, path),
+    ),
+    writable: scope.writable.includes(path),
+  }));
+}
+
+function stageModule(scratch: string, path: string, content: string | Buffer) {
+  const blob = git(scratch, ["hash-object", "-w", "--stdin"], content)
+    .toString()
+    .trim();
+  git(scratch, [
+    "update-index",
+    "--add",
+    "--cacheinfo",
+    `100644,${blob},${path}`,
+  ]);
+}
+
+function snapshot(root: string, scratch: string, plan: PatchReviewScope) {
   git(scratch, ["init", "--quiet", "--template="]);
-  for (const path of plan.modules) {
-    const entry = git(root, [
-      "ls-tree",
-      plan.baseCommit,
-      "--",
-      path,
-    ]).toString();
-    const match = /^100644 blob ([0-9a-f]+)\t/.exec(entry);
-    if (!match)
-      throw new Error(
-        "Expected an existing regular JavaScript module: " + path,
-      );
-    const bytes = git(root, ["cat-file", "blob", match[1]!]);
-    if (bytes.length > 65536 || bytes.includes(0))
-      throw new Error("Module exceeds the runner's text limits: " + path);
-    const blob = git(scratch, ["hash-object", "-w", "--stdin"], bytes)
-      .toString()
-      .trim();
-    git(scratch, [
-      "update-index",
-      "--add",
-      "--cacheinfo",
-      `100644,${blob},${path}`,
-    ]);
-  }
+  for (const path of plan.modules)
+    stageModule(scratch, path, readModule(root, plan.baseCommit, path));
   return git(scratch, ["write-tree"]).toString().trim();
 }
 
 async function checkModules(
   files: Map<string, string>,
   tests: readonly string[],
+  signal?: AbortSignal,
 ) {
   const engine = await quickJsEngine;
   const results = [];
   for (const test of tests) {
+    signal?.throwIfAborted();
     const runtime = engine.newRuntime();
     runtime.setMemoryLimit(16 * 1024 * 1024);
     runtime.setMaxStackSize(256 * 1024);
     let deadline = Number.POSITIVE_INFINITY;
-    runtime.setInterruptHandler(() => performance.now() >= deadline);
+    runtime.setInterruptHandler(
+      () => Boolean(signal?.aborted) || performance.now() >= deadline,
+    );
     runtime.setModuleLoader((name) => {
       const source = files.get(name);
       if (source === undefined) throw new Error("Unapproved module");
@@ -156,6 +186,99 @@ async function checkModules(
     }
   }
   return results;
+}
+
+export async function verifyImplementationEdits({
+  repository,
+  scope: rawScope,
+  edits,
+  workspacePrefix,
+  signal,
+  onEdit,
+  onVerify,
+}: {
+  repository: string;
+  scope: PatchReviewScope;
+  edits: readonly { path: string; source: string }[];
+  workspacePrefix: string;
+  signal: AbortSignal;
+  onEdit: (path: string) => void;
+  onVerify: () => void;
+}): Promise<ImplementationReport> {
+  const scope = PatchReviewScopeSchema.parse(rawScope);
+  const root = resolvePatchScope(repository, scope);
+  const requested = new Map(edits.map((edit) => [edit.path, edit.source]));
+  if (
+    !edits.length ||
+    requested.size !== edits.length ||
+    edits.some(
+      ({ path, source }) =>
+        !scope.writable.includes(path) ||
+        Buffer.byteLength(source, "utf8") > 65536 ||
+        source.includes("\0"),
+    )
+  )
+    throw new Error(
+      "The model returned an empty, duplicate, oversized, or out-of-scope edit.",
+    );
+  const scratch = mkdtempSync(workspacePrefix);
+  let retained = false;
+  try {
+    signal.throwIfAborted();
+    const baseline = snapshot(root, scratch, scope);
+    for (const [path, source] of requested) stageModule(scratch, path, source);
+    const diffArgs = [
+      "diff",
+      "--cached",
+      "--no-ext-diff",
+      "--no-textconv",
+      "--no-renames",
+    ];
+    const changed = git(scratch, [...diffArgs, "--name-only", "-z", baseline])
+      .toString()
+      .split("\0")
+      .filter(Boolean);
+    if (!changed.length)
+      throw new Error("The generated edits did not change any files.");
+    git(scratch, ["checkout-index", "--all"]);
+    for (const path of changed) onEdit(path);
+    const files = new Map(
+      scope.modules.map((path) => [
+        path,
+        git(scratch, ["show", ":" + path]).toString("utf8"),
+      ]),
+    );
+    const diff = git(scratch, [...diffArgs, baseline]).toString("utf8");
+    if (diff.length > 131072)
+      throw new Error("The verified diff exceeds the execution report limit.");
+    const stats = git(scratch, [...diffArgs, "--numstat", baseline])
+      .toString()
+      .trim()
+      .split("\n");
+    let addedLines = 0;
+    let removedLines = 0;
+    for (const line of stats) {
+      const [plus, minus] = line.split("\t");
+      addedLines += Number(plus) || 0;
+      removedLines += Number(minus) || 0;
+    }
+    onVerify();
+    const tests = await checkModules(files, scope.tests, signal);
+    signal.throwIfAborted();
+    retained = tests.every((test) => test.passed);
+    return {
+      workspacePath: retained ? scratch : null,
+      baseline: retained ? baseline : null,
+      changed,
+      diff,
+      tests,
+      addedLines,
+      removedLines,
+    };
+  } finally {
+    if (!retained)
+      rmSync(scratch, { recursive: true, force: true, maxRetries: 3 });
+  }
 }
 
 export async function runApprovedPatch(

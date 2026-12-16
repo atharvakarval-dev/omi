@@ -6,6 +6,7 @@ import type {
   AnalyzedSourceFile,
   RepositorySnapshotMeta,
   RegisteredRepository,
+  ProjectDocument,
 } from "./types";
 import type { Framework } from "./contracts";
 
@@ -28,6 +29,7 @@ export interface SnapshotWriteInput {
   readonly snapshot: RepositorySnapshotMeta;
   readonly frameworks: readonly Framework[];
   readonly files: readonly SnapshotFileInput[];
+  readonly projectDocuments?: readonly ProjectDocument[];
   readonly stats: {
     fileCount: number;
     symbolCount: number;
@@ -63,6 +65,9 @@ export class RepositoryDatabase {
       "PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; PRAGMA synchronous=NORMAL;",
     );
     this.migrate();
+    this.db.exec(
+      "CREATE TABLE IF NOT EXISTS project_documents(snapshot_id TEXT NOT NULL REFERENCES snapshots(id) ON DELETE CASCADE,relative_path TEXT NOT NULL,content_hash TEXT NOT NULL,excerpt TEXT NOT NULL,PRIMARY KEY(snapshot_id,relative_path))",
+    );
   }
 
   private migrate(): void {
@@ -361,6 +366,16 @@ export class RepositoryDatabase {
           JSON.stringify(input.frameworks),
           JSON.stringify(input.stats),
           input.snapshot.indexedAt,
+        );
+      const writeDocument = this.db.prepare(
+        "INSERT INTO project_documents(snapshot_id,relative_path,content_hash,excerpt) VALUES(?,?,?,?)",
+      );
+      for (const item of input.projectDocuments ?? [])
+        writeDocument.run(
+          input.snapshot.snapshotId,
+          item.relativePath,
+          item.contentHash,
+          item.excerpt,
         );
       this.db
         .prepare("UPDATE files SET deleted_at=? WHERE repository_id=?")

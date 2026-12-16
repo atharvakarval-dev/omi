@@ -34,7 +34,7 @@ export function EngineeringNotes({ onAnalyze }: { onAnalyze: () => void }) {
     <section className="page">
       <div className="pageHeader">
         <div>
-          <h1>Engineering Notes</h1>
+          <h1>Engineering memory</h1>
           <p>
             Review saved requirements, proposed changes, and source evidence.
           </p>

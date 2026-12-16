@@ -391,15 +391,79 @@ function registerHandlers(dataDirectory: string): void {
   ipcMain.handle("desktop:submit-discussion", (_event, input: unknown) =>
     agentRequest("/api/v1/intelligence/jobs", "POST", input),
   );
-  for (const [channel, method] of [
-    ["desktop:intelligence-job", "GET"],
-    ["desktop:cancel-intelligence-job", "DELETE"],
+  ipcMain.handle("desktop:submit-assistant", (_event, input: unknown) =>
+    agentRequest("/api/v2/intelligence/jobs", "POST", input),
+  );
+  ipcMain.handle("desktop:assistant-patch-preview", (_event, input: unknown) =>
+    agentRequest("/api/v2/intelligence/patch-preview", "POST", input),
+  );
+  for (const action of ["preview", "approve"] as const) {
+    ipcMain.handle(
+      `desktop:implementation-${action}`,
+      (_event, input: unknown) =>
+        agentRequest(
+          `/api/v2/implementation-executions/${action}`,
+          "POST",
+          input,
+        ),
+    );
+  }
+  ipcMain.handle(
+    "desktop:implementation-by-note",
+    (_event, jobId: unknown, noteId: unknown) => {
+      if (
+        typeof jobId !== "string" ||
+        typeof noteId !== "string" ||
+        !/^[0-9a-f-]{36}$/i.test(jobId) ||
+        !/^[0-9a-f-]{36}$/i.test(noteId)
+      )
+        throw new Error("Invalid plan reference.");
+      return agentRequest(
+        `/api/v2/implementation-executions/by-note/${jobId}/${noteId}`,
+      );
+    },
+  );
+  ipcMain.handle(
+    "desktop:implementation-status",
+    (_event, id: unknown, after: unknown) => {
+      if (
+        typeof id !== "string" ||
+        !/^[0-9a-f-]{36}$/i.test(id) ||
+        typeof after !== "number" ||
+        !Number.isSafeInteger(after) ||
+        after < 0
+      )
+        throw new Error("Invalid execution cursor.");
+      return agentRequest(
+        `/api/v2/implementation-executions/${id}?after=${after}`,
+      );
+    },
+  );
+  for (const action of ["cancel", "retry"] as const) {
+    ipcMain.handle(
+      `desktop:implementation-${action}`,
+      (_event, id: unknown) => {
+        if (typeof id !== "string" || !/^[0-9a-f-]{36}$/i.test(id))
+          throw new Error("Invalid execution ID.");
+        return agentRequest(
+          `/api/v2/implementation-executions/${id}/${action}`,
+          "POST",
+          {},
+        );
+      },
+    );
+  }
+  for (const [channel, method, version] of [
+    ["desktop:intelligence-job", "GET", "v1"],
+    ["desktop:cancel-intelligence-job", "DELETE", "v1"],
+    ["desktop:assistant-job", "GET", "v2"],
+    ["desktop:cancel-assistant-job", "DELETE", "v2"],
   ] as const) {
     ipcMain.handle(channel, (_event, id: unknown) => {
       if (typeof id !== "string" || !/^[0-9a-f-]{36}$/i.test(id)) {
         throw new Error("Invalid intelligence job ID.");
       }
-      return agentRequest(`/api/v1/intelligence/jobs/${id}`, method);
+      return agentRequest(`/api/${version}/intelligence/jobs/${id}`, method);
     });
   }
   for (const operation of ["directory", "search", "diff", "content"] as const) {

@@ -20,6 +20,11 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { defaultRepositoryDatabasePath } from "@omi/repository-engine";
 import {
   DiscussionAnalysisRequestSchema,
+  AssistantRequestSchema,
+  AssistantPatchPreviewRequestSchema,
+  ImplementationApprovalPreviewRequestSchema,
+  ImplementationApprovalRequestSchema,
+  type AssistantMeetingExcerpt,
   ContextFusionRequestSchema,
   SessionTimelineEventSchema,
   TranscriptionJobCreateSchema,
@@ -32,8 +37,14 @@ import {
 } from "@omi/contracts";
 import { retrieveTemporalEvidence } from "@omi/context-engine";
 import { createIntelligenceRuntime } from "./intelligence";
+import { PlanExecutionError } from "./plan-execution";
 import { resolveSnapshotFile } from "./visual-mapping";
-import { createOmiWorktree, type WorktreeLease } from "@omi/execution-harness";
+import {
+  createOmiWorktree,
+  preparePatchReview,
+  runApprovedPatch,
+  type WorktreeLease,
+} from "@omi/execution-harness";
 
 const MAX_BODY_BYTES = 64 * 1024;
 const DEFAULT_ORIGINS = ["http://127.0.0.1:5173", "http://localhost:5173"];
@@ -55,6 +66,7 @@ export interface LocalAgentServerOptions {
   readonly token?: string;
   readonly origins?: readonly string[];
   readonly databasePath?: string;
+  readonly inference?: Parameters<typeof createIntelligenceRuntime>[1];
 }
 export interface RunningLocalAgent {
   readonly server: Server;
@@ -67,7 +79,10 @@ export interface RunningLocalAgent {
 export async function startLocalAgentServer(
   options: LocalAgentServerOptions = {},
 ): Promise<RunningLocalAgent> {
-  const runtime = createIntelligenceRuntime(options.databasePath);
+  const runtime = createIntelligenceRuntime(
+    options.databasePath,
+    options.inference,
+  );
   const executionWorktrees = new Map<string, WorktreeLease>();
   const localDb = runtime.repositories.getDatabase().getDb();
   localDb.exec(
@@ -129,6 +144,64 @@ export async function startLocalAgentServer(
       return;
     }
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
+    const implementationBase = "/api/v2/implementation-executions";
+    if (url.pathname.startsWith(implementationBase + "/")) {
+      const path = url.pathname.slice(implementationBase.length);
+      try {
+        if (path === "/preview" && request.method === "POST") {
+          const parsed = ImplementationApprovalPreviewRequestSchema.safeParse(
+            await readJson(request, 192 * 1024),
+          );
+          if (!parsed.success)
+            throw new PlanExecutionError(400, "A valid plan is required.");
+          respond(response, 200, runtime.executions.preview(parsed.data));
+        } else if (path === "/approve" && request.method === "POST") {
+          const parsed = ImplementationApprovalRequestSchema.safeParse(
+            await readJson(request, 192 * 1024),
+          );
+          if (!parsed.success)
+            throw new PlanExecutionError(
+              400,
+              "An exact reviewed plan and approval digest are required.",
+            );
+          respond(
+            response,
+            202,
+            runtime.executions.approve(parsed.data, parsed.data.digest),
+          );
+        } else {
+          const byNote = /^\/by-note\/([0-9a-f-]{36})\/([0-9a-f-]{36})$/i.exec(
+            path,
+          );
+          const match = /^\/([0-9a-f-]{36})(?:\/(retry|cancel))?$/i.exec(path);
+          if (byNote && request.method === "GET") {
+            respond(
+              response,
+              200,
+              runtime.executions.getForNote(byNote[1], byNote[2]),
+            );
+          } else if (match && !match[2] && request.method === "GET") {
+            const after = Number(url.searchParams.get("after") ?? 0);
+            if (!Number.isSafeInteger(after) || after < 0)
+              throw new PlanExecutionError(400, "Invalid event cursor.");
+            respond(response, 200, runtime.executions.get(match[1], after));
+          } else if (match && match[2] && request.method === "POST") {
+            respond(
+              response,
+              200,
+              match[2] === "retry"
+                ? runtime.executions.retry(match[1])
+                : runtime.executions.cancel(match[1]),
+            );
+          } else
+            throw new PlanExecutionError(404, "Execution route not found.");
+        }
+      } catch (error) {
+        if (!(error instanceof PlanExecutionError)) throw error;
+        respond(response, error.status, { error: error.message });
+      }
+      return;
+    }
     if (url.pathname === "/api/v1/health" && request.method === "GET") {
       respond(response, 200, { ok: true, service: "omi-local-agent" });
       return;
@@ -1214,6 +1287,210 @@ export async function startLocalAgentServer(
       return;
     }
     if (
+      url.pathname === "/api/v2/intelligence/patch-preview" &&
+      request.method === "POST"
+    ) {
+      const parsed = AssistantPatchPreviewRequestSchema.safeParse(
+        await readJson(request, 1024 * 1024),
+      );
+      if (!parsed.success) {
+        respond(response, 400, {
+          error: "A repository and valid patch review plan are required.",
+        });
+        return;
+      }
+      const repository = runtime.repositories
+        .getDatabase()
+        .getRepository(parsed.data.repositoryId);
+      if (!repository) {
+        respond(response, 404, {
+          error: "The selected repository is not registered.",
+        });
+        return;
+      }
+      try {
+        const { plan, digest } = preparePatchReview(
+          repository.rootPath,
+          parsed.data.plan,
+        );
+        respond(response, 200, {
+          schemaVersion: "2.0",
+          repositoryId: repository.repositoryId,
+          plan,
+          digest,
+        });
+      } catch (error) {
+        respond(response, 409, {
+          error:
+            error instanceof Error
+              ? error.message
+              : "The patch preview failed.",
+        });
+      }
+      return;
+    }
+    if (
+      url.pathname === "/api/v2/intelligence/jobs" &&
+      request.method === "POST"
+    ) {
+      const parsed = AssistantRequestSchema.safeParse(
+        await readJson(request, 1024 * 1024),
+      );
+      if (!parsed.success) {
+        respond(response, 400, { error: "Invalid assistant request." });
+        return;
+      }
+      const input = parsed.data;
+      const database = runtime.repositories.getDatabase();
+      const repositoryIds = [
+        ...new Set(
+          input.repositoryIds.map(
+            (id) => database.getRepository(id)?.repositoryId,
+          ),
+        ),
+      ];
+      if (repositoryIds.some((id) => id === undefined)) {
+        respond(response, 404, {
+          error: "A selected repository is not registered in this local agent.",
+        });
+        return;
+      }
+      const approved = input.approvedPatch;
+      const patchRepository =
+        repositoryIds.length === 1 && repositoryIds[0]
+          ? database.getRepository(repositoryIds[0])
+          : undefined;
+      if (approved && !patchRepository) {
+        respond(response, 400, {
+          error: "An approved patch must target one registered repository.",
+        });
+        return;
+      }
+      let transcript: string | undefined;
+      let meetingExcerpts: AssistantMeetingExcerpt[] | undefined;
+      if (input.meetingSessionId) {
+        const context = loadFusionInput(
+          localDb,
+          runtime,
+          input.meetingSessionId,
+        );
+        if (!context) {
+          respond(response, 404, {
+            error: "The selected local meeting was not found.",
+          });
+          return;
+        }
+        const current = runtime.fusion.latest(
+          input.meetingSessionId,
+          runtime.fusion.fingerprint(context),
+        );
+        const revisions = new Map(
+          context.revisions.map((revision) => [
+            revision.segmentId,
+            revision.text,
+          ]),
+        );
+        const sections =
+          current && current.status !== "stale" && current.segments.length
+            ? current.segments.map((segment) => ({
+                ...segment,
+                text: segment.transcript,
+              }))
+            : context.transcripts
+                .filter((segment) => segment.status === "final")
+                .map((segment) => ({
+                  ...segment,
+                  text: revisions.get(segment.id) ?? segment.text,
+                }));
+        const terms = [
+          ...new Set(input.message.toLowerCase().match(/\b\w{4,}\b/g) ?? []),
+        ].slice(0, 24);
+        const score = (value: string) =>
+          terms.filter((term) => value.toLowerCase().includes(term)).length;
+        const midpoints = sections.map((section, index) => ({
+          section,
+          score: score(section.text),
+          index,
+        }));
+        const ranked = midpoints.some((item) => item.score)
+          ? midpoints.sort((a, b) => b.score - a.score).slice(0, 8)
+          : midpoints
+              .filter(
+                (item) =>
+                  sections.length <= 8 ||
+                  item.index % Math.ceil((sections.length - 1) / 7) === 0 ||
+                  item.index === sections.length - 1,
+              )
+              .slice(0, 8);
+        meetingExcerpts = ranked
+          .filter(({ section }) => section.text.trim())
+          .map(({ section }) => ({
+            segmentId: section.id,
+            startOffsetMs: section.startOffsetMs,
+            endOffsetMs: section.endOffsetMs,
+            excerpt: section.text.trim().slice(0, 900),
+          }));
+        transcript =
+          meetingExcerpts
+            .map(
+              (part) =>
+                `[${Math.floor(part.startOffsetMs / 1000)}s] ${part.excerpt}`,
+            )
+            .join("\n") || undefined;
+      }
+      respond(
+        response,
+        202,
+        runtime.jobs.submitAssistant(
+          {
+            ...input,
+            repositoryIds: repositoryIds.filter(
+              (id): id is string => id !== undefined,
+            ),
+          },
+          {
+            transcript,
+            meetingExcerpts,
+            ...(approved && patchRepository
+              ? {
+                  applyApprovedPatch: async () => {
+                    const { changed, tests, diff, passed } =
+                      await runApprovedPatch(
+                        patchRepository.rootPath,
+                        approved.plan,
+                        approved.digest,
+                      );
+                    return {
+                      kind: "execution_result",
+                      changed,
+                      tests,
+                      diff: diff.slice(0, 131072),
+                      passed,
+                    };
+                  },
+                }
+              : {}),
+          },
+        ),
+      );
+      return;
+    }
+    const assistantMatch =
+      /^\/api\/v2\/intelligence\/jobs\/([0-9a-f-]{36})$/i.exec(url.pathname);
+    if (
+      assistantMatch &&
+      (request.method === "GET" || request.method === "DELETE")
+    ) {
+      const job = runtime.jobs.getAssistant(assistantMatch[1]);
+      if (!job) respond(response, 404, { error: "Assistant job not found." });
+      else if (request.method === "GET") respond(response, 200, job);
+      else {
+        const cancelled = runtime.jobs.cancel(job.id);
+        respond(response, cancelled ? 200 : 409, { cancelled });
+      }
+      return;
+    }
+    if (
       url.pathname === "/api/v1/intelligence/jobs" &&
       request.method === "POST"
     ) {
@@ -1254,7 +1531,8 @@ export async function startLocalAgentServer(
       return;
     }
     if (match && request.method === "DELETE") {
-      const cancelled = runtime.jobs.cancel(match[1]);
+      const cancelled =
+        Boolean(runtime.jobs.get(match[1])) && runtime.jobs.cancel(match[1]);
       respond(response, cancelled ? 200 : 409, { cancelled });
       return;
     }
@@ -1273,6 +1551,7 @@ export async function startLocalAgentServer(
     );
   });
   const address = server.address();
+  runtime.executions.start();
   const port =
     typeof address === "object" && address
       ? address.port

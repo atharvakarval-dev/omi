@@ -1,10 +1,19 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
+import { MockProvider } from "@omi/ai-providers";
+import { ResourceScheduler } from "@omi/model-runtime";
+import { RepositoryEngine } from "@omi/repository-engine";
 import {
   EngineeringNotesPageSchema,
+  AssistantJobSchema,
+  AssistantPatchPreviewSchema,
+  ImplementationApprovalPreviewSchema,
+  ImplementationExecutionSchema,
+  ImplementationExecutionPageSchema,
   type EngineeringNote,
 } from "@omi/contracts";
 import { afterEach, expect, it } from "vitest";
@@ -27,6 +36,159 @@ afterEach(async () => {
     root = "";
   }
 });
+
+it("completes a greeting through the assistant API without a repository or model", async () => {
+  root = await mkdtemp(join(tmpdir(), "omi-assistant-"));
+  running = await startLocalAgentServer({
+    port: 0,
+    token: "assistant-token-".repeat(8),
+    databasePath: join(root, "agent.sqlite"),
+  });
+  const url = `http://127.0.0.1:${running.port}/api/v2/intelligence/jobs`;
+  const headers = {
+    Authorization: "Bearer " + running.token,
+    "Content-Type": "application/json",
+  };
+  const submitted = await fetch(url, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({
+      schemaVersion: "2.0",
+      message: "Good morning, Omi!",
+    }),
+  });
+  expect(submitted.status).toBe(202);
+  const { id } = await submitted.json();
+  await expect
+    .poll(async () => {
+      const response = await fetch(url + "/" + id, { headers });
+      return response.json();
+    })
+    .toMatchObject({
+      schemaVersion: "2.0",
+      state: "completed",
+      response: { kind: "conversation", text: expect.any(String) },
+      execution: { intent: "CONVERSATION", retrieval: "none", tier: 0 },
+    });
+  const legacy = await fetch(url.replace("/v2/", "/v1/") + "/" + id, {
+    headers,
+  });
+  expect(legacy.status).toBe(404);
+});
+
+it("runs an explicitly approved assistant patch in isolation and preserves dirty files", async () => {
+  root = await mkdtemp(join(tmpdir(), "omi-assistant-patch-"));
+  const repo = join(root, "repo");
+  await mkdir(repo);
+  const git = (...args: string[]) =>
+    execFileSync("git", args, {
+      cwd: repo,
+      encoding: "utf8",
+      windowsHide: true,
+    });
+  git("init", "--quiet", "--template=");
+  git("config", "core.autocrlf", "false");
+  await writeFile(join(repo, "sum.js"), "export const sum = (a,b) => a-b;\n");
+  await writeFile(
+    join(repo, "sum.test.js"),
+    "import {sum} from './sum.js'; export function test(){return sum(2,3)===5;}\n",
+  );
+  git("add", ".");
+  git(
+    "-c",
+    "user.name=Omi",
+    "-c",
+    "user.email=test@localhost",
+    "-c",
+    "commit.gpgsign=false",
+    "commit",
+    "-qm",
+    "fixture",
+  );
+  await writeFile(join(repo, "sum.js"), "uncommitted user work");
+  const plan = {
+    schemaVersion: "1.0",
+    baseCommit: git("rev-parse", "HEAD").trim(),
+    modules: ["sum.js", "sum.test.js"],
+    writable: ["sum.js"],
+    tests: ["sum.test.js"],
+    patch:
+      "diff --git a/sum.js b/sum.js\n--- a/sum.js\n+++ b/sum.js\n@@ -1 +1 @@\n-export const sum = (a,b) => a-b;\n+export const sum = (a,b) => a+b;\n",
+  };
+  const databasePath = join(root, "agent.sqlite");
+  running = await startLocalAgentServer({
+    port: 0,
+    token: "approved-test-".repeat(8),
+    databasePath,
+  });
+  const db = new DatabaseSync(databasePath);
+  const repositoryId = randomUUID();
+  db.prepare(
+    "INSERT INTO repositories(id,root_path,name,created_at) VALUES(?,?,?,?)",
+  ).run(repositoryId, repo, "fixture", new Date().toISOString());
+  db.close();
+  const url = `http://127.0.0.1:${running.port}/api/v2/intelligence`;
+  const headers = {
+    Authorization: "Bearer " + running.token,
+    "Content-Type": "application/json",
+  };
+  const post = (route: string, data: object) =>
+    fetch(url + route, { method: "POST", headers, body: JSON.stringify(data) });
+  const read = async (id: string) =>
+    AssistantJobSchema.parse(
+      await (await fetch(url + "/jobs/" + id, { headers })).json(),
+    );
+  const request = {
+    schemaVersion: "2.0",
+    message: "Fix this function",
+    repositoryIds: [repositoryId],
+  };
+  const pending = AssistantJobSchema.parse(
+    await (
+      await post("/jobs", { ...request, message: "Run the checks" })
+    ).json(),
+  );
+  await expect
+    .poll(() => read(pending.id))
+    .toMatchObject({ response: { kind: "execution_required" } });
+  const preview = AssistantPatchPreviewSchema.parse(
+    await (
+      await post("/patch-preview", { schemaVersion: "2.0", repositoryId, plan })
+    ).json(),
+  );
+  const rejected = AssistantJobSchema.parse(
+    await (
+      await post("/jobs", {
+        ...request,
+        approvedPatch: { plan, digest: "0".repeat(64) },
+      })
+    ).json(),
+  );
+  await expect
+    .poll(() => read(rejected.id), { timeout: 15_000 })
+    .toMatchObject({
+      state: "failed",
+      error: expect.stringContaining("Approval"),
+    });
+  const approved = AssistantJobSchema.parse(
+    await (
+      await post("/jobs", {
+        ...request,
+        approvedPatch: { plan, digest: preview.digest },
+      })
+    ).json(),
+  );
+  await expect
+    .poll(() => read(approved.id), { timeout: 20_000 })
+    .toMatchObject({
+      state: "completed",
+      response: { kind: "execution_result", passed: true, changed: ["sum.js"] },
+    });
+  expect(await readFile(join(repo, "sum.js"), "utf8")).toBe(
+    "uncommitted user work",
+  );
+  expect(git("diff", "--cached")).toBe("");
+}, 40_000);
 
 it("binds to loopback and requires the local bearer token", async () => {
   root = await mkdtemp(join(tmpdir(), "omi-local-api-"));
@@ -52,6 +214,354 @@ it("binds to loopback and requires the local bearer token", async () => {
   });
   expect(rejectedOrigin.status).toBe(403);
 });
+
+it("authenticates approval-to-execution requests and rejects missing plans", async () => {
+  root = await mkdtemp(join(tmpdir(), "omi-plan-approval-"));
+  running = await startLocalAgentServer({
+    port: 0,
+    databasePath: join(root, "agent.sqlite"),
+  });
+  const url = `http://127.0.0.1:${running.port}/api/v2/implementation-executions/preview`;
+  const body = JSON.stringify({
+    schemaVersion: "2.0",
+    jobId: randomUUID(),
+    noteId: randomUUID(),
+    planText: "Change greeting",
+  });
+  const post = (token?: string) =>
+    fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: "Bearer " + token } : {}),
+      },
+      body,
+    });
+  expect((await post()).status).toBe(401);
+  const missing = await post(running.token);
+  expect(missing.status).toBe(404);
+  expect(await missing.json()).toEqual({
+    error: "The completed implementation plan was not found.",
+  });
+});
+
+it("generates, approves and verifies a greeting change through the durable worker", async () => {
+  root = await mkdtemp(join(tmpdir(), "omi-durable-execution-"));
+  const repo = join(root, "repo");
+  await mkdir(repo);
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync("git", args, { cwd, encoding: "utf8", windowsHide: true });
+  const before = 'export function greeting() { return "Hello World"; }\n';
+  const after = 'export function greeting() { return "Hello Omi"; }\n';
+  git(repo, "init", "--quiet", "--template=");
+  git(repo, "config", "core.autocrlf", "false");
+  await writeFile(join(repo, "greeting.js"), before);
+  await writeFile(
+    join(repo, "greeting.test.js"),
+    'import { greeting } from "./greeting.js"; export function test() { return greeting() === "Hello Omi"; }\n',
+  );
+  git(repo, "add", ".");
+  git(
+    repo,
+    "-c",
+    "user.name=Omi",
+    "-c",
+    "user.email=test@localhost",
+    "-c",
+    "commit.gpgsign=false",
+    "commit",
+    "-qm",
+    "fixture",
+  );
+  const databasePath = join(root, "repository-index.sqlite");
+  const repositories = new RepositoryEngine({ databasePath });
+  const { repositoryId } = await repositories.registerRepository(repo);
+  await repositories.indexRepository(repositoryId);
+  repositories.close();
+  await writeFile(
+    join(repo, "greeting.js"),
+    before + "// uncommitted user work\n",
+  );
+  let holdExecution = false;
+  let replacement = after;
+  const provider = new MockProvider(
+    (request) => {
+      const prompt = JSON.parse(request.prompt);
+      if (prompt.discussion)
+        return {
+          requirements: [
+            {
+              id: "greeting",
+              title: "Update greeting",
+              description: "Return Hello Omi.",
+              searchTerms: ["greeting"],
+            },
+          ],
+        };
+      if (prompt.requirement) {
+        const evidence = prompt.evidence.find(
+          (item: { relativePath: string }) =>
+            item.relativePath === "greeting.js",
+        );
+        if (!evidence)
+          throw new Error(
+            "The fixture must be retrieved from the real local index.",
+          );
+        return {
+          summary: "Update the greeting function.",
+          changes: [
+            {
+              repositoryId,
+              snapshotId: evidence.snapshotId,
+              filePath: "greeting.js",
+              operation: "modify",
+              description: "Return Hello Omi.",
+              expectedImpact: "Updates the greeting.",
+              evidenceIds: [evidence.id],
+              verification: "verified",
+            },
+          ],
+          unresolvedQuestions: [],
+        };
+      }
+      if (holdExecution) {
+        return new Promise((_, reject) => {
+          if (request.signal?.aborted) reject(request.signal.reason);
+          else
+            request.signal?.addEventListener(
+              "abort",
+              () => reject(request.signal?.reason),
+              { once: true },
+            );
+        });
+      }
+      return { edits: [{ path: "greeting.js", source: replacement }] };
+    },
+    [
+      {
+        id: "qwen3.5:2b",
+        providerId: "mock",
+        displayName: "Fixture model",
+        local: true,
+        supportsStructuredOutput: true,
+        supportsVision: false,
+      },
+    ],
+  );
+  const GB = 1024 ** 3;
+  let freeBytes = 16 * GB;
+  const hardwareProfiler = async () => ({
+    platform: process.platform,
+    architecture: process.arch,
+    logicalCores: 8,
+    cpuModel: "Fixture",
+    totalMemoryBytes: 16 * GB,
+    availableMemoryBytes: 16 * GB,
+    gpus: [],
+    capturedAt: new Date().toISOString(),
+  });
+  const start = () =>
+    startLocalAgentServer({
+      port: 0,
+      databasePath,
+      inference: {
+        provider,
+        hardwareProfiler,
+        scheduler: new ResourceScheduler({ availableMemory: () => freeBytes }),
+      },
+    });
+  running = await start();
+  const call = (route: string, payload?: object) =>
+    fetch(`http://127.0.0.1:${running!.port}/api/v2/${route}`, {
+      method: payload ? "POST" : "GET",
+      headers: {
+        Authorization: "Bearer " + running!.token,
+        "Content-Type": "application/json",
+      },
+      body: payload ? JSON.stringify(payload) : undefined,
+    });
+  const base = "implementation-executions/";
+  const generateApproval = async () => {
+    const analysis = AssistantJobSchema.parse(
+      await (
+        await call("intelligence/jobs", {
+          schemaVersion: "2.0",
+          message:
+            "Change the exported greeting function to return Hello Omi instead of Hello World.",
+          repositoryIds: [repositoryId],
+        })
+      ).json(),
+    );
+    const lookupPlan = async () =>
+      AssistantJobSchema.parse(
+        await (await call("intelligence/jobs/" + analysis.id)).json(),
+      );
+    await expect
+      .poll(lookupPlan, { timeout: 10_000 })
+      .toMatchObject({ response: { kind: "implementation_plan" } });
+    const plan = (await lookupPlan()).response;
+    if (plan?.kind !== "implementation_plan")
+      throw new Error("Missing generated plan.");
+    const input = {
+      schemaVersion: "2.0",
+      jobId: analysis.id,
+      noteId: plan.notes[0].id,
+      planText: "Update greeting.js to return Hello Omi.",
+    };
+    const preview = ImplementationApprovalPreviewSchema.parse(
+      await (await call(base + "preview", input)).json(),
+    );
+    return { ...input, digest: preview.digest };
+  };
+  const approval = await generateApproval();
+  const responses = await Promise.all([
+    call(base + "approve", approval),
+    call(base + "approve", approval),
+  ]);
+  expect(responses.map((response) => response.status)).toEqual([202, 202]);
+  const [first, second] = await Promise.all(
+    responses.map(async (response) =>
+      ImplementationExecutionSchema.parse(await response.json()),
+    ),
+  );
+  expect(first.state).toBe("queued");
+  expect(second.id).toBe(first.id);
+  const persisted = new DatabaseSync(databasePath);
+  expect(
+    persisted
+      .prepare("SELECT COUNT(*) AS count FROM plan_executions WHERE note_id=?")
+      .get(approval.noteId),
+  ).toEqual({ count: 1 });
+  persisted.close();
+  const lookup = async (after = 0) =>
+    ImplementationExecutionPageSchema.parse(
+      await (await call(base + first.id + "?after=" + after)).json(),
+    );
+  await expect.poll(lookup, { timeout: 20_000 }).toMatchObject({
+    execution: {
+      state: "completed",
+      report: {
+        changed: ["greeting.js"],
+        tests: [{ test: "greeting.test.js", passed: true }],
+      },
+    },
+  });
+  const result = await lookup();
+  const report = result.execution.report!;
+  expect(
+    await readFile(join(report.workspacePath!, "greeting.js"), "utf8"),
+  ).toBe(after);
+  expect(
+    git(report.workspacePath!, "diff", "--cached", report.baseline!),
+  ).toContain(after.trim());
+  expect(await readFile(join(repo, "greeting.js"), "utf8")).toBe(
+    before + "// uncommitted user work\n",
+  );
+  expect(result.events.map((event) => event.type)).toEqual(
+    expect.arrayContaining([
+      "approval.recorded",
+      "execution.queued",
+      "execution.started",
+      "model.ready",
+      "file.read",
+      "file.modified",
+      "verification.started",
+      "verification.completed",
+      "execution.completed",
+    ]),
+  );
+  expect(
+    provider.calls.filter((request) => JSON.parse(request.prompt).writable),
+  ).toHaveLength(1);
+  const cursor = result.events[2].sequence;
+  await running.close();
+  running = await start();
+  const replay = await lookup(cursor);
+  expect(replay.execution.state).toBe("completed");
+  expect(replay.events.map((event) => event.sequence)).toEqual(
+    result.events.slice(3).map((event) => event.sequence),
+  );
+  const blockingApproval = await generateApproval();
+  freeBytes = 0;
+  const blocked = ImplementationExecutionSchema.parse(
+    await (await call(base + "approve", blockingApproval)).json(),
+  );
+  const getBlocked = async () =>
+    ImplementationExecutionPageSchema.parse(
+      await (await call(base + blocked.id)).json(),
+    );
+  await expect.poll(getBlocked, { timeout: 10_000 }).toMatchObject({
+    execution: {
+      state: "blocked",
+      error: expect.stringContaining("system reserve"),
+    },
+  });
+  expect(
+    (await getBlocked()).events.some((event) => event.type === "file.modified"),
+  ).toBe(false);
+  freeBytes = 16 * GB;
+  expect((await call(base + blocked.id + "/retry", {})).status).toBe(200);
+  await expect
+    .poll(getBlocked, { timeout: 15_000 })
+    .toMatchObject({ execution: { state: "completed" } });
+
+  const cancelApproval = await generateApproval();
+  holdExecution = true;
+  const pendingStop = ImplementationExecutionSchema.parse(
+    await (await call(base + "approve", cancelApproval)).json(),
+  );
+  const lookupStop = async () =>
+    ImplementationExecutionPageSchema.parse(
+      await (await call(base + pendingStop.id)).json(),
+    );
+  await expect
+    .poll(lookupStop, { timeout: 10_000 })
+    .toMatchObject({ execution: { state: "executing" } });
+  expect((await call(base + pendingStop.id + "/cancel", {})).status).toBe(200);
+  await expect
+    .poll(lookupStop, { timeout: 10_000 })
+    .toMatchObject({ execution: { state: "cancelled" } });
+  expect(
+    (await lookupStop()).events.some((event) => event.type === "file.modified"),
+  ).toBe(false);
+  holdExecution = false;
+
+  const failingApproval = await generateApproval();
+  replacement = after.replace("Hello Omi", "Incorrect greeting");
+  const failing = ImplementationExecutionSchema.parse(
+    await (await call(base + "approve", failingApproval)).json(),
+  );
+  const lookupFailure = async () =>
+    ImplementationExecutionPageSchema.parse(
+      await (await call(base + failing.id)).json(),
+    );
+  await expect.poll(lookupFailure, { timeout: 15_000 }).toMatchObject({
+    execution: {
+      state: "failed",
+      report: { tests: [{ passed: false }], workspacePath: null },
+    },
+  });
+
+  const staleApproval = await generateApproval();
+  git(
+    repo,
+    "-c",
+    "user.name=Omi",
+    "-c",
+    "user.email=test@localhost",
+    "-c",
+    "commit.gpgsign=false",
+    "commit",
+    "--allow-empty",
+    "-qm",
+    "advance after preview",
+  );
+  const stale = await call(base + "approve", staleApproval);
+  expect(stale.status).toBe(409);
+  expect(await stale.json()).toMatchObject({
+    error: expect.stringContaining("HEAD"),
+  });
+}, 45_000);
 
 it("previews repository text locally and rejects traversal, binary and oversized files", async () => {
   root = await mkdtemp(join(tmpdir(), "omi-preview-"));

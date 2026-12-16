@@ -12,6 +12,7 @@ import ignore, { type Ignore } from "ignore";
 import type { RepositoryLanguage } from "./contracts";
 import type {
   RepositoryManifest,
+  ProjectDocument,
   RepositoryScan,
   SourceFileInput,
 } from "./types";
@@ -137,6 +138,7 @@ export async function scanRepository(
 
   const files: SourceFileInput[] = [];
   const manifests: RepositoryManifest[] = [];
+  const projectDocuments: ProjectDocument[] = [];
   let excludedFileCount = 0;
   let totalBytes = 0;
   const rootRules = await readIgnoreScope(rootPath);
@@ -203,6 +205,22 @@ export async function scanRepository(
           /* Malformed package metadata is not a reason to stop indexing source. */
         }
       }
+      if (
+        /^(?:readme(?:\.[^/]+)?|architecture\.md|package\.json|schema\.prisma|(?:docker-)?compose\.ya?ml)$/i.test(
+          entry.name,
+        ) &&
+        relativePath.split("/").length <= 5 &&
+        projectDocuments.length < 512 &&
+        (await stat(absolute)).size <= 128_000
+      ) {
+        const bytes = await readFile(absolute);
+        if (!bytes.includes(0))
+          projectDocuments.push({
+            relativePath,
+            contentHash: createHash("sha256").update(bytes).digest("hex"),
+            excerpt: bytes.toString("utf8").slice(0, 8000),
+          });
+      }
       const language = SOURCE_EXTENSIONS.get(extname(entry.name).toLowerCase());
       if (!language) continue;
       const info = await stat(absolute);
@@ -234,7 +252,7 @@ export async function scanRepository(
   await visit(rootPath, initialScopes);
   files.sort((a, b) => a.relativePath.localeCompare(b.relativePath));
   manifests.sort((a, b) => a.path.localeCompare(b.path));
-  return { rootPath, files, manifests, excludedFileCount };
+  return { rootPath, files, manifests, projectDocuments, excludedFileCount };
 }
 
 export async function validateRepositoryPath(

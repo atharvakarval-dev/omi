@@ -24,7 +24,9 @@ type DesktopSource = {
 
 export function DesktopControls({
   onStatusReady,
+  onAskMeeting,
 }: {
+  onAskMeeting?: (id: string) => void;
   onStatusReady?: (status: {
     agentState: string;
     modelCount: number;
@@ -1083,7 +1085,12 @@ export function DesktopControls({
         {modelLabel} · {ramLabel} · {(diskBytes / 1024 ** 2).toFixed(1)} MB
         local artifacts
       </div>
-      {session && <ContextFusionPanel sessionId={session.id} />}
+      {session && (
+        <ContextFusionPanel
+          sessionId={session.id}
+          onAskMeeting={onAskMeeting}
+        />
+      )}
       {error && (
         <div className="notice" role="status">
           {error}

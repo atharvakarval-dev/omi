@@ -16,7 +16,8 @@ import { preparePatchReview, runApprovedPatch } from "@omi/execution-harness";
 const execFileAsync = promisify(execFile);
 
 async function main(): Promise<void> {
-  const [command, ...args] = process.argv.slice(2);
+  const argv = process.argv.slice(2);
+  const [command, ...args] = argv[0] === "--" ? argv.slice(1) : argv;
   if (command === "review-patch") {
     const [repo, file, flag, digest] = args;
     if (

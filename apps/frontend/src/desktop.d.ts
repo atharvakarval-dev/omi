@@ -1,6 +1,8 @@
 import type { SessionTimelineEvent } from "@omi/contracts";
 import type {
   DiscussionAnalysisRequest,
+  AssistantRequest,
+  AssistantJob,
   ExplorerDiff,
   ExplorerContent,
   ExplorerDirectory,
@@ -59,6 +61,16 @@ interface OmiDesktopBridge {
   ): Promise<IntelligenceJob>;
   getIntelligenceJob(id: string): Promise<IntelligenceJob>;
   cancelIntelligenceJob(id: string): Promise<void>;
+  submitAssistant(input: AssistantRequest): Promise<AssistantJob>;
+  previewImplementation(input: unknown): Promise<unknown>;
+  approveImplementation(input: unknown): Promise<unknown>;
+  getImplementationByNote(jobId: string, noteId: string): Promise<unknown>;
+  getImplementation(id: string, after: number): Promise<unknown>;
+  cancelImplementation(id: string): Promise<unknown>;
+  retryImplementation(id: string): Promise<unknown>;
+  previewAssistantPatch(input: unknown): Promise<unknown>;
+  getAssistantJob(id: string): Promise<AssistantJob>;
+  cancelAssistantJob(id: string): Promise<void>;
   getExplorerDirectory(
     input: ExplorerDirectoryRequest,
   ): Promise<ExplorerDirectory>;

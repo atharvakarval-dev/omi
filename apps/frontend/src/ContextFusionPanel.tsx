@@ -3,8 +3,10 @@ import type { EngineeringContextPackage } from "@omi/contracts";
 
 export function ContextFusionPanel({
   sessionId,
+  onAskMeeting,
 }: {
   readonly sessionId: string;
+  readonly onAskMeeting?: (id: string) => void;
 }) {
   const desktop = window.omiDesktop;
   const [pkg, setPkg] = useState<EngineeringContextPackage | null>(null);
@@ -124,6 +126,14 @@ export function ContextFusionPanel({
             this device.
           </p>
         </div>
+        {onAskMeeting && (
+          <button
+            className="button secondary"
+            onClick={() => onAskMeeting(sessionId)}
+          >
+            Ask about this meeting
+          </button>
+        )}
         <button
           className="button primary"
           disabled={busy}
@@ -206,7 +216,7 @@ export function ContextFusionPanel({
                       disabled={busy || pkg.status === "stale"}
                       onClick={() => void analyze(segment.id)}
                     >
-                      Analyze in Intelligence
+                      Generate implementation plan
                     </button>
                   </div>
                 </header>

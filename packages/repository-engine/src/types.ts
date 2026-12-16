@@ -22,7 +22,13 @@ export interface RepositoryScan {
   readonly rootPath: string;
   readonly files: readonly SourceFileInput[];
   readonly manifests: readonly RepositoryManifest[];
+  readonly projectDocuments: readonly ProjectDocument[];
   readonly excludedFileCount: number;
+}
+export interface ProjectDocument {
+  readonly relativePath: string;
+  readonly contentHash: string;
+  readonly excerpt: string;
 }
 export interface RepositorySnapshotMeta {
   readonly snapshotId: string;

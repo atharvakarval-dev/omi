@@ -24,6 +24,26 @@ The desktop artifact store keeps content-addressed media bytes once while keepin
 
 The event ledger and outbox use one database transaction. The dispatcher uses leases and stable job IDs, so dispatch is at-least-once and consumers must be idempotent. Liveness stays independent of dependencies; readiness reports database and queue health separately.
 
+## Local assistant v2
+
+The web and Electron composers submit messages to `/api/v2/intelligence/jobs`. The existing local SQLite job runner owns cancellation and persistence for both versions. The v1 discussion endpoint continues to accept explicit requests for implementation analysis.
+
+The assistant routes intent before repository retrieval. Greetings and snapshot-backed project overviews complete without a model. Repository questions use scoped evidence, meeting questions use selected transcript excerpts, and explicit plans use the existing planning engine. Free-form requests that cannot be classified confidently remain read-only. Follow-ups reuse context only when the preceding job has the same repository and meeting scope.
+
+During indexing, Omi stores bounded project metadata from README, manifest, and configuration files with the immutable snapshot. Re-index repositories created before v2 to populate this metadata. Local job results include execution metadata such as strategy, context budget, model selection, fallback reason, and elapsed time.
+
+Assistant inference uses supported installed local models and the shared scheduler. When resources are constrained, the assistant can return indexed facts, excerpts, or a partial response. The v2 assistant does not send repository or transcript context to remote models.
+
+Execution is separate from intent classification. For a registered repository, a user can preview a JavaScript patch plan and approve its exact digest. The existing isolated runner executes the approved checks against committed source and returns a diff. The working repository and Git index are preserved.
+
+### Approving a generated plan
+
+The local agent previews the persisted note against its latest indexed snapshot and exact Git commit. It displays the writable JavaScript modules and separate verification modules before approval. Approval inserts the immutable authorization, runnable queue row, and initial events in one SQLite transaction. Repeated approval of the same note and digest returns the same execution.
+
+The server-owned worker claims one job at a time with a renewable lease. It shares the inference scheduler, uses only a local model, and accepts structured replacement contents for the approved file paths. The isolated runner writes the resulting files to a private checkout and executes the listed synchronous `test()` exports in a JavaScript sandbox. Successful checkouts and their diffs are retained for review. The original working tree and index are preserved.
+
+The renderer reads durable execution events by sequence cursor through the loopback API or Electron bridge. Blocked jobs can be retried. If a worker stops after claiming a job, the expired lease marks it interrupted and requires a fresh plan before any further writes. A queued job remains eligible for a worker after restart.
+
 # Repository Intelligence v1
 
 The local `@omi/repository-engine` indexes only source files admitted by its repository root and ignore/secret policy. It extracts TypeScript/JavaScript symbols, imports/exports, framework evidence, NestJS/Express routes, frontend static HTTP calls, dependency injection, and statically visible Mongoose model use. Adapters expose API version `1.0`; each relationship carries `verified` or `inferred` confidence.

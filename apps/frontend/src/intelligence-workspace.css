@@ -1,0 +1,576 @@
+.intelligenceWorkspace,
+.intelligenceNew {
+  --intelligence-accent: #c8b5ff;
+  --intelligence-action: #7450cf;
+  --intelligence-tint: #2b243c;
+}
+
+.intelligenceNew {
+  width: 100%;
+  margin: 4px 0 14px;
+  background: var(--intelligence-tint);
+  color: var(--intelligence-accent);
+  white-space: nowrap;
+}
+
+.intelligenceNew svg {
+  flex: 0 0 16px;
+}
+.intelligenceNew kbd {
+  margin-left: auto;
+}
+.railAnalysisHistory {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  margin-top: 20px;
+}
+.railAnalysisHistory .navButton {
+  min-width: 0;
+}
+.railAnalysisHistory .navButton span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+[data-rail-collapsed="true"] .railAnalysisHistory,
+[data-rail-collapsed="true"] .intelligenceNew :is(span, kbd) {
+  display: none;
+}
+[data-rail-collapsed="true"] .intelligenceNew {
+  justify-content: center;
+}
+
+.intelligenceWorkspace {
+  color: var(--color-bone);
+}
+.intelligenceBar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  min-height: 44px;
+  border-bottom: 1px solid var(--color-graphite);
+  font-size: 13px;
+}
+.intelligenceCrumb {
+  color: var(--color-fog);
+  margin-left: 6px;
+}
+.intelligenceRuntime,
+.intelligenceContextPicker {
+  position: relative;
+}
+.intelligenceRuntime summary,
+.intelligenceContextPicker summary {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+  list-style: none;
+}
+.intelligenceRuntime summary {
+  padding: 6px 0;
+}
+.intelligenceRuntime summary i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--color-fog);
+}
+.intelligenceRuntime summary i[data-ready="true"] {
+  background: var(--color-pulse-green);
+}
+.intelligencePopover {
+  position: absolute;
+  z-index: 4;
+  top: calc(100% + 8px);
+  width: min(320px, calc(100vw - 72px));
+  max-height: min(360px, 55vh);
+  overflow: auto;
+  padding: 14px;
+  border: 1px solid var(--color-graphite);
+  border-radius: 12px;
+  background: var(--color-obsidian);
+}
+.intelligenceRuntime .intelligencePopover {
+  right: 0;
+}
+.intelligencePopover form,
+.intelligencePopover form label {
+  display: grid;
+  gap: 7px;
+}
+.intelligencePopover form {
+  margin-bottom: 10px;
+}
+.intelligencePopover p,
+.intelligencePopover small {
+  color: var(--color-fog);
+  overflow-wrap: anywhere;
+}
+.intelligenceRepoOption {
+  display: flex;
+  align-items: start;
+  gap: 8px;
+  padding: 8px 0;
+}
+.intelligenceRepoOption small {
+  display: block;
+  margin-top: 3px;
+}
+.intelligenceWorkspace :focus-visible,
+.intelligenceNew:focus-visible {
+  outline: 2px solid var(--intelligence-accent);
+  outline-offset: 3px;
+}
+
+.intelligenceLanding {
+  width: min(100%, 720px);
+  margin: clamp(30px, 7vh, 76px) auto 34px;
+}
+.intelligenceHero {
+  text-align: center;
+  margin-bottom: 22px;
+}
+.intelligenceMark {
+  display: inline-grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  border-radius: 15px;
+  background: var(--intelligence-tint);
+  color: var(--intelligence-accent);
+}
+.intelligenceMark svg {
+  width: 27px;
+  height: 27px;
+}
+.intelligenceHero h1,
+.intelligenceReview h1 {
+  margin: 10px 0 4px;
+  font: 650 clamp(25px, 4vw, 34px)/1.15 var(--workspace-display);
+  letter-spacing: -0.028em;
+  overflow-wrap: anywhere;
+}
+.intelligenceHero p,
+.intelligenceHint,
+.intelligenceHistory p {
+  color: var(--color-fog);
+}
+.intelligenceHero p {
+  margin: 6px 0 0;
+}
+.intelligenceComposer {
+  padding: 12px 14px 10px;
+  border: 1px solid #4a4259;
+  border-radius: 15px;
+  background: var(--color-carbon);
+}
+.intelligenceComposer:focus-within {
+  border-color: #8d76b9;
+}
+.intelligenceContext {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+}
+.intelligenceContextPicker summary,
+.intelligenceChip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 4px 8px;
+  border-radius: 7px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--color-mist);
+}
+.intelligenceContextPicker summary {
+  border: 1px dashed var(--color-smoke);
+}
+.intelligenceChip {
+  border: 1px solid transparent;
+  background: var(--intelligence-tint);
+  color: var(--intelligence-accent);
+  overflow-wrap: anywhere;
+}
+.intelligenceContext svg {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+.intelligenceComposer textarea {
+  display: block;
+  width: 100%;
+  min-height: 70px;
+  padding: 12px 3px 7px;
+  resize: vertical;
+  border: 0;
+  background: transparent;
+  color: var(--color-paper);
+  font: inherit;
+  line-height: 1.5;
+  caret-color: var(--intelligence-accent);
+}
+.intelligenceComposer textarea::placeholder {
+  color: var(--color-fog);
+}
+.intelligenceComposer textarea:focus-visible {
+  outline: none;
+}
+.intelligenceComposerBar,
+.intelligenceActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.intelligenceComposerBar {
+  border-top: 1px solid var(--color-graphite);
+  padding-top: 8px;
+  color: var(--color-fog);
+  font-size: 13px;
+}
+.intelligenceMode {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--intelligence-accent);
+}
+.intelligenceMode svg {
+  width: 15px;
+  height: 15px;
+}
+.button.intelligenceSend {
+  background: var(--intelligence-action);
+  color: white;
+  border-color: transparent;
+}
+.button.intelligenceSend:not(:disabled):hover {
+  background: #805bd6;
+}
+.intelligenceComposerBar .intelligenceSend {
+  margin-left: auto;
+  padding-inline: 9px;
+  min-height: 34px;
+}
+.intelligenceHint {
+  font-size: 12px;
+  margin: 8px 2px 13px;
+}
+.intelligenceStarters {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 9px;
+}
+.intelligenceStarters .button {
+  justify-content: flex-start;
+  min-height: 42px;
+  white-space: normal;
+  text-align: left;
+}
+.intelligenceStarters svg {
+  color: var(--intelligence-accent);
+  flex-shrink: 0;
+}
+.intelligenceHistory {
+  margin-top: 27px;
+}
+.intelligenceHistory header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.intelligenceHistory h2,
+.intelligenceReviewGrid h2 {
+  margin: 0 0 10px;
+  font-size: 16px;
+}
+.intelligenceHistory ul,
+.intelligenceTasks {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.intelligenceHistory li button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  border: 0;
+  border-bottom: 1px solid var(--color-graphite);
+  background: transparent;
+  color: inherit;
+  padding: 9px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.intelligenceHistory li button:hover {
+  background: var(--color-carbon);
+}
+.intelligenceHistory li button svg {
+  color: var(--intelligence-accent);
+  flex-shrink: 0;
+}
+.intelligenceHistory li button svg:last-child {
+  margin-left: auto;
+}
+.intelligenceHistory small {
+  display: block;
+  margin-top: 3px;
+  color: var(--color-fog);
+}
+.intelligenceTextButton {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--intelligence-accent);
+  font: inherit;
+}
+.intelligenceTextButton:hover {
+  text-decoration: underline;
+}
+
+.intelligenceReview {
+  max-width: 1000px;
+  margin: 24px auto;
+}
+.intelligenceReviewHeader {
+  margin-bottom: 18px;
+}
+.intelligenceReviewHeader p {
+  margin: 6px 0 0;
+  color: var(--color-fog);
+}
+.intelligenceStats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  padding: 12px 0 18px;
+  border-block: 1px solid var(--color-graphite);
+}
+.intelligenceStats span {
+  display: block;
+  color: var(--color-fog);
+  font-size: 13px;
+}
+.intelligenceStats strong {
+  display: block;
+  margin-top: 5px;
+  font-size: 19px;
+  text-transform: capitalize;
+}
+.intelligenceReviewGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  gap: 22px;
+  padding: 22px 0;
+}
+.intelligenceReviewGrid p {
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.intelligenceReviewGrid textarea {
+  width: 100%;
+}
+.intelligencePlan {
+  display: grid;
+  gap: 12px;
+  padding-inline-start: 23px;
+}
+.intelligencePlan li {
+  overflow-wrap: anywhere;
+}
+.intelligencePlan li::marker {
+  color: var(--intelligence-accent);
+}
+.intelligencePlan p {
+  margin: 3px 0 0;
+}
+.intelligencePlan small {
+  display: block;
+  margin-top: 4px;
+  color: var(--color-fog);
+}
+.intelligencePlanText,
+.intelligenceTasks li p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.intelligenceEvidence {
+  padding: 16px;
+  border-radius: 14px;
+  background: var(--color-carbon);
+  align-self: start;
+  min-width: 0;
+}
+.intelligenceEvidence details {
+  padding: 10px 0;
+  border-top: 1px solid var(--color-graphite);
+}
+.intelligenceEvidence summary {
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.intelligenceEvidence small {
+  display: block;
+  margin-top: 7px;
+  color: var(--color-fog);
+}
+.intelligenceEvidence pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--color-void);
+  padding: 8px;
+}
+.intelligenceQuestions {
+  border-top: 1px solid var(--color-graphite);
+  color: #f4d095;
+}
+.intelligenceQuestions h3 {
+  font-size: 14px;
+}
+.intelligenceQuestions ul {
+  padding-inline-start: 18px;
+  overflow-wrap: anywhere;
+}
+.intelligenceApproval {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  border-top: 1px solid var(--color-graphite);
+  padding-block: 14px;
+}
+.intelligenceApproval > span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--color-fog);
+}
+.intelligenceNote + .intelligenceNote {
+  margin-top: 24px;
+}
+.intelligenceNotice {
+  padding: 10px 12px;
+  border: 1px solid var(--color-graphite);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+.intelligenceTasks {
+  display: grid;
+  gap: 10px;
+}
+.intelligenceTasks h2 {
+  font-size: 17px;
+  overflow-wrap: anywhere;
+}
+
+.intelligenceAnswer {
+  max-width: 72ch;
+  overflow-wrap: anywhere;
+}
+.intelligenceAnswer > p {
+  white-space: pre-wrap;
+  line-height: 1.6;
+}
+.intelligenceAnswer ul {
+  padding-left: 1.1rem;
+  margin-bottom: 0;
+}
+.intelligenceFollowUp {
+  display: grid;
+  gap: 8px;
+  max-width: 72ch;
+  margin-top: 20px;
+}
+.intelligenceFollowUp .button {
+  justify-self: start;
+}
+.planExecution {
+  margin: 12px 0 22px;
+  padding: 17px;
+  border: 1px solid var(--color-graphite);
+  border-radius: 12px;
+  background: var(--color-carbon);
+  overflow-wrap: anywhere;
+}
+.planExecution > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.planExecution h3 {
+  margin: 0 0 4px;
+  font-size: 16px;
+}
+.planExecutionStatus {
+  color: var(--color-fog);
+  font-size: 13px;
+}
+.planExecutionStatus[data-state="completed"] {
+  color: var(--color-pulse-green);
+}
+.planExecutionStatus:is([data-state="failed"], [data-state="blocked"]) {
+  color: var(--color-coral-red);
+}
+.planExecutionEvents {
+  list-style: none;
+  margin: 12px 0;
+  padding: 4px 10px;
+  max-height: 240px;
+  overflow: auto;
+  border: 1px solid var(--color-graphite);
+  border-radius: 8px;
+}
+.planExecutionEvents li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 14px;
+  padding: 7px 0;
+}
+.planExecutionEvents li + li {
+  border-top: 1px solid var(--color-graphite);
+}
+.planExecutionEvents code {
+  color: var(--workspace-lilac);
+}
+
+@media (max-width: 780px) {
+  .railAnalysisHistory,
+  .intelligenceNew :is(span, kbd) {
+    display: none;
+  }
+  .intelligenceNew {
+    justify-content: center;
+  }
+}
+@media (max-width: 620px) {
+  .intelligenceLanding {
+    margin-top: 30px;
+  }
+  .intelligenceReviewGrid,
+  .intelligenceStarters {
+    grid-template-columns: 1fr;
+  }
+  .intelligenceStats strong {
+    font-size: 15px;
+  }
+  .intelligenceContextPicker {
+    position: static;
+  }
+  .intelligenceComposer {
+    position: relative;
+  }
+  .intelligenceContextPicker .intelligencePopover {
+    top: 48px;
+    left: 10px;
+    max-width: calc(100% - 20px);
+  }
+}

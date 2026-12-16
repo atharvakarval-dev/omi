@@ -12,6 +12,7 @@ import type {
 import type {
   AnalyzedSourceFile,
   RepositoryManifest,
+  ProjectDocument,
   SourceFileInput,
 } from "./types";
 import {
@@ -137,6 +138,7 @@ export class RepositoryEngine {
       const workingTreeHash = hashWorkingTree(
         scan.files,
         scan.manifests,
+        scan.projectDocuments,
         frameworks,
         branch,
         commitSha,
@@ -195,6 +197,7 @@ export class RepositoryEngine {
         snapshot: { snapshotId, branch, commitSha, workingTreeHash, indexedAt },
         frameworks,
         files: snapshotFiles,
+        projectDocuments: scan.projectDocuments,
         stats,
       });
       const complete = this.database.getLatestSnapshot(internalId);
@@ -275,6 +278,7 @@ async function readGitState(
 function hashWorkingTree(
   files: readonly SourceFileInput[],
   manifests: readonly RepositoryManifest[],
+  projectDocuments: readonly ProjectDocument[],
   frameworks: readonly Framework[],
   branch: string | null,
   commitSha: string | null,
@@ -283,6 +287,10 @@ function hashWorkingTree(
     (file) => file.relativePath + "\0" + file.contentHash,
   );
   entries.push(
+    ...projectDocuments.map(
+      (document) =>
+        "profile\0" + document.relativePath + "\0" + document.contentHash,
+    ),
     ...manifests.map(
       (item) =>
         item.path + "\0" + (item.contentHash ?? item.dependencies.join(",")),

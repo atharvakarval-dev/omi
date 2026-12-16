@@ -4,6 +4,7 @@ export * from "./connectors";
 export * from "./repository";
 export * from "./repository-explorer";
 export * from "./intelligence";
+export * from "./implementation-execution";
 export * from "./patch-review";
 export * from "./timeline";
 export * from "./audio";

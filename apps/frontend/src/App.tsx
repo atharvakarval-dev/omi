@@ -5,6 +5,12 @@ import { EngineeringNotes } from "./EngineeringNotes";
 import { DesktopControls } from "./DesktopControls";
 import { LiveOrb } from "./LiveOrb";
 import { SessionAction } from "./SessionAction";
+import {
+  IntelligenceTasks,
+  readWorkspaceItems,
+  type AnalysisSession,
+  type IntelligenceTask,
+} from "./IntelligenceTasks";
 
 const IntelligencePanel = lazy(() =>
   import("./IntelligencePanel").then((module) => ({
@@ -33,16 +39,12 @@ const navigation = [
   {
     label: "Workspace",
     items: [
-      { label: "Overview", icon: "home", shortcut: "1" },
-      { label: "Meetings", icon: "calendar", shortcut: "2" },
-      { label: "Engineering Notes", icon: "notes", shortcut: "3" },
-    ],
-  },
-  {
-    label: "Engineering",
-    items: [
-      { label: "Repositories", icon: "layers", shortcut: "4" },
+      { label: "Home", icon: "home", shortcut: "1" },
       { label: "Intelligence", icon: "sparkles", shortcut: "5" },
+      { label: "Meetings", icon: "calendar", shortcut: "2" },
+      { label: "Memory", icon: "notes", shortcut: "3" },
+      { label: "Tasks", icon: "check", shortcut: "8" },
+      { label: "Repositories", icon: "layers", shortcut: "4" },
     ],
   },
   {
@@ -59,7 +61,42 @@ export function App() {
   const desktopMode = Boolean(window.omiDesktop);
   const [readiness, setReadiness] = useState<Readiness>();
   const [error, setError] = useState<string>();
-  const [activeNav, setActiveNav] = useState("Overview");
+  const [activeNav, setActiveNav] = useState("Home");
+  const [analysisView, setAnalysisView] = useState<{
+    revision: number;
+    id?: string;
+    meetingSessionId?: string;
+  }>();
+  const [sessions, setSessions] = useState(() =>
+    readWorkspaceItems<AnalysisSession>(sessionStorage, "omi.analysisSessions"),
+  );
+  const [tasks, setTasks] = useState(() =>
+    readWorkspaceItems<IntelligenceTask>(localStorage, "omi.intelligenceTasks"),
+  );
+  function openAnalysis(id?: string) {
+    setAnalysisView((view) => ({ revision: (view?.revision ?? 0) + 1, id }));
+    setActiveNav("Intelligence");
+  }
+  function rememberAnalysis(session: AnalysisSession) {
+    setSessions((current) =>
+      [session, ...current.filter((item) => item.id !== session.id)].slice(
+        0,
+        30,
+      ),
+    );
+  }
+  useEffect(() => {
+    sessionStorage.setItem("omi.analysisSessions", JSON.stringify(sessions));
+  }, [sessions]);
+  useEffect(() => {
+    if (activeNav === "Intelligence")
+      setAnalysisView((view) => view ?? { revision: 0 });
+  }, [activeNav]);
+  function saveTask(task: IntelligenceTask) {
+    const next = [task, ...tasks.filter((item) => item.noteId !== task.noteId)];
+    localStorage.setItem("omi.intelligenceTasks", JSON.stringify(next));
+    setTasks(next);
+  }
   const [railCollapsed, setRailCollapsed] = useState(
     () => localStorage.getItem("omi.railCollapsed") === "true",
   );
@@ -111,6 +148,15 @@ export function App() {
       if (hasModifier && !event.altKey && event.key.toLowerCase() === "k") {
         event.preventDefault();
         openSwitcher();
+      } else if (
+        hasModifier &&
+        !event.altKey &&
+        !event.shiftKey &&
+        event.key.toLowerCase() === "n" &&
+        !switcher.current?.open
+      ) {
+        event.preventDefault();
+        openAnalysis();
       } else if (hasModifier && !event.altKey && event.code === "Backslash") {
         event.preventDefault();
         setRailCollapsed((value) => !value);
@@ -254,14 +300,24 @@ export function App() {
         <button
           className="brandRow"
           type="button"
-          aria-label="Omi overview"
-          onClick={() => setActiveNav("Overview")}
+          aria-label="Omi home"
+          onClick={() => setActiveNav("Home")}
         >
           <LiveOrb variant="custom" size={44} />
           <div className="brandName">
             <strong>Omi</strong>
             <span>Engineering memory</span>
           </div>
+        </button>
+        <button
+          className="navButton intelligenceNew"
+          aria-label="New session"
+          aria-keyshortcuts="Control+n Meta+n"
+          onClick={() => openAnalysis()}
+        >
+          <NavIcon name="plus" />
+          <span>New session</span>
+          <kbd>Ctrl N</kbd>
         </button>
         <nav className="railNavigation" aria-label="Workspace pages">
           {navigation.map((group) => (
@@ -292,6 +348,21 @@ export function App() {
             </div>
           ))}
         </nav>
+        {sessions.length > 0 && (
+          <div className="railAnalysisHistory" aria-label="Recent sessions">
+            <span className="railGroupLabel">Recent sessions</span>
+            {sessions.slice(0, 3).map((session) => (
+              <button
+                className="navButton"
+                key={session.id}
+                onClick={() => openAnalysis(session.id)}
+              >
+                <NavIcon name="clock" />
+                <span>{session.title}</span>
+              </button>
+            ))}
+          </div>
+        )}
         <div className="railBottom">
           <div
             className="deviceState"
@@ -415,11 +486,11 @@ export function App() {
           </form>
         </dialog>
         <div className="content">
-          <div hidden={activeNav !== "Overview"}>
+          <div hidden={activeNav !== "Home"}>
             <>
               <section className="overviewHeading">
                 <div>
-                  <h1>Overview</h1>
+                  <h1>Home</h1>
                   <p>
                     Capture discussions, code context and decisions from your
                     engineering meetings.
@@ -427,7 +498,16 @@ export function App() {
                 </div>
               </section>
               {desktopMode ? (
-                <DesktopControls onStatusReady={setDesktopSummary} />
+                <DesktopControls
+                  onStatusReady={setDesktopSummary}
+                  onAskMeeting={(meetingSessionId) => {
+                    setAnalysisView((view) => ({
+                      revision: (view?.revision ?? 0) + 1,
+                      meetingSessionId,
+                    }));
+                    setActiveNav("Intelligence");
+                  }}
+                />
               ) : token ? (
                 <form className="panel overviewSession" onSubmit={startMeeting}>
                   <h2>New meeting</h2>
@@ -842,8 +922,15 @@ export function App() {
             </section>
           )}
 
-          {activeNav === "Engineering Notes" && (
+          {activeNav === "Memory" && (
             <EngineeringNotes onAnalyze={() => setActiveNav("Intelligence")} />
+          )}
+          {activeNav === "Tasks" && (
+            <IntelligenceTasks
+              tasks={tasks}
+              onAnalyze={() => openAnalysis()}
+              onOpen={openAnalysis}
+            />
           )}
 
           {activeNav === "Integrations" && (
@@ -902,17 +989,30 @@ export function App() {
             </section>
           )}
 
-          {activeNav === "Intelligence" && (
-            <Suspense
-              fallback={
-                <div className="panel">Loading local intelligence…</div>
-              }
-            >
-              <IntelligencePanel />
-            </Suspense>
+          {(activeNav === "Intelligence" || analysisView) && (
+            <div hidden={activeNav !== "Intelligence"}>
+              <Suspense
+                fallback={
+                  <div className="panel">Loading local intelligence…</div>
+                }
+              >
+                <IntelligencePanel
+                  key={analysisView?.revision ?? 0}
+                  initialJobId={analysisView?.id}
+                  initialMeetingSessionId={analysisView?.meetingSessionId}
+                  sessions={sessions}
+                  tasks={tasks}
+                  onRemember={rememberAnalysis}
+                  onSaveTask={saveTask}
+                  onOpen={openAnalysis}
+                  onRepositories={() => setActiveNav("Repositories")}
+                  onTasks={() => setActiveNav("Tasks")}
+                />
+              </Suspense>
+            </div>
           )}
 
-          {error && (
+          {error && activeNav !== "Intelligence" && activeNav !== "Tasks" && (
             <div className="notice pageNotice" role="status">
               {error}
             </div>
@@ -1503,7 +1603,7 @@ function RepositoryExplorer({
   );
 }
 
-function NavIcon({ name }: { name: string }) {
+export function NavIcon({ name }: { name: string }) {
   const common = {
     fill: "none",
     stroke: "currentColor",
@@ -1512,6 +1612,15 @@ function NavIcon({ name }: { name: string }) {
     strokeLinejoin: "round" as const,
   };
   const paths: Record<string, ReactNode> = {
+    check: <path d="m5 12 4 4L19 6" />,
+    arrow: <path d="M4 12h15m-6-6 6 6-6 6" />,
+    clock: (
+      <>
+        <circle cx="12" cy="12" r="8" />
+        <path d="M12 7v5h4" />
+      </>
+    ),
+    close: <path d="m6 6 12 12M18 6 6 18" />,
     sidebar: (
       <>
         <rect x="3" y="5" width="18" height="14" rx="2" />

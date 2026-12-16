@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { preparePatchReview, runApprovedPatch } from "./patch-runner";
+import { prepareTypeScriptScope } from "./typescript-runner";
 
 let repo: string;
 function git(...args: string[]) {
@@ -46,6 +47,22 @@ beforeEach(() => {
     "fixture",
   );
   writeFileSync(join(repo, "sum.js"), "uncommitted user work");
+});
+it("approves only existing TypeScript source in one pnpm workspace package", async () => {
+  const { mkdirSync } = await import("node:fs");
+  mkdirSync(join(repo, "packages", "sample", "src"), { recursive: true });
+  writeFileSync(join(repo, "package.json"), JSON.stringify({ name: "omi-engineering-memory", packageManager: "pnpm@12.26.0" }));
+  writeFileSync(join(repo, "pnpm-workspace.yaml"), "packages:\n  - packages/*\n");
+  writeFileSync(join(repo, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n");
+  writeFileSync(join(repo, "packages", "sample", "package.json"), JSON.stringify({ name: "@omi/sample", scripts: { build: "tsc", test: "vitest run", typecheck: "tsc --noEmit" } }));
+  writeFileSync(join(repo, "packages", "sample", "src", "greeting.ts"), 'export const greeting: string = "Hello World";\n');
+  git("add", "packages", "package.json", "pnpm-workspace.yaml", "pnpm-lock.yaml");
+  git("-c", "user.name=Omi", "-c", "user.email=test@localhost", "-c", "commit.gpgsign=false", "commit", "-qm", "typescript workspace");
+  const commit = git("rev-parse", "HEAD").trim();
+  expect(prepareTypeScriptScope(repo, commit, ["packages/sample/src/greeting.ts"])).toMatchObject({
+    kind: "pnpm-typescript", packageName: "@omi/sample", checks: ["build", "typecheck", "test"],
+  });
+  expect(() => prepareTypeScriptScope(repo, commit, ["packages/sample/src/../package.json"])).toThrow();
 });
 afterEach(() => rmSync(repo, { recursive: true, force: true, maxRetries: 4 }));
 it("applies the exact approved diff to committed blobs and tests it without touching dirty work", async () => {

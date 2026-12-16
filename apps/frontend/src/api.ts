@@ -1,6 +1,14 @@
 import {
   EngineeringNotesPageSchema,
   IntelligenceJobSchema,
+  AssistantJobSchema,
+  ImplementationApprovalPreviewSchema,
+  ImplementationExecutionSchema,
+  ImplementationExecutionPageSchema,
+  type ImplementationApprovalPreviewRequest,
+  AssistantPatchPreviewSchema,
+  type PatchReviewPlan,
+  type AssistantRequest,
   ReadinessSchema,
   type ExplorerDirectory,
   type ExplorerSearch,
@@ -209,6 +217,103 @@ export async function submitDiscussionAnalysis(
       : await localAgentRequest("/api/v1/intelligence/jobs", "POST", input),
   );
 }
+export async function submitAssistant(input: AssistantRequest) {
+  return AssistantJobSchema.parse(
+    window.omiDesktop
+      ? await window.omiDesktop.submitAssistant(input)
+      : await localAgentRequest("/api/v2/intelligence/jobs", "POST", input),
+  );
+}
+export async function getAssistantJob(id: string) {
+  return AssistantJobSchema.parse(
+    window.omiDesktop
+      ? await window.omiDesktop.getAssistantJob(id)
+      : await localAgentRequest(
+          "/api/v2/intelligence/jobs/" + encodeURIComponent(id),
+        ),
+  );
+}
+export async function cancelAssistantJob(id: string) {
+  if (window.omiDesktop) return window.omiDesktop.cancelAssistantJob(id);
+  await localAgentRequest(
+    "/api/v2/intelligence/jobs/" + encodeURIComponent(id),
+    "DELETE",
+  );
+}
+export async function previewAssistantPatch(
+  repositoryId: string,
+  plan: PatchReviewPlan,
+) {
+  const input = { schemaVersion: "2.0", repositoryId, plan };
+  return AssistantPatchPreviewSchema.parse(
+    window.omiDesktop
+      ? await window.omiDesktop.previewAssistantPatch(input)
+      : await localAgentRequest(
+          "/api/v2/intelligence/patch-preview",
+          "POST",
+          input,
+        ),
+  );
+}
+const implementationBase = "/api/v2/implementation-executions/";
+
+export async function previewImplementation(
+  input: ImplementationApprovalPreviewRequest,
+) {
+  return ImplementationApprovalPreviewSchema.parse(
+    window.omiDesktop
+      ? await window.omiDesktop.previewImplementation(input)
+      : await localAgentRequest(implementationBase + "preview", "POST", input),
+  );
+}
+export async function approveImplementation(
+  input: ImplementationApprovalPreviewRequest & { digest: string },
+) {
+  return ImplementationExecutionSchema.parse(
+    window.omiDesktop
+      ? await window.omiDesktop.approveImplementation(input)
+      : await localAgentRequest(implementationBase + "approve", "POST", input),
+  );
+}
+export async function getImplementationByNote(jobId: string, noteId: string) {
+  return ImplementationExecutionSchema.nullable().parse(
+    window.omiDesktop
+      ? await window.omiDesktop.getImplementationByNote(jobId, noteId)
+      : await localAgentRequest(
+          implementationBase +
+            "by-note/" +
+            encodeURIComponent(jobId) +
+            "/" +
+            encodeURIComponent(noteId),
+        ),
+  );
+}
+export async function getImplementation(id: string, after: number) {
+  return ImplementationExecutionPageSchema.parse(
+    window.omiDesktop
+      ? await window.omiDesktop.getImplementation(id, after)
+      : await localAgentRequest(
+          implementationBase + encodeURIComponent(id) + "?after=" + after,
+        ),
+  );
+}
+export async function controlImplementation(
+  id: string,
+  action: "retry" | "cancel",
+) {
+  return ImplementationExecutionSchema.parse(
+    window.omiDesktop
+      ? await (action === "retry"
+          ? window.omiDesktop.retryImplementation(id)
+          : window.omiDesktop.cancelImplementation(id))
+      : await localAgentRequest(
+          implementationBase + encodeURIComponent(id) + "/" + action,
+          "POST",
+          {},
+        ),
+  );
+}
+
 export async function getIntelligenceJob(id: string): Promise<IntelligenceJob> {
   return IntelligenceJobSchema.parse(
     window.omiDesktop

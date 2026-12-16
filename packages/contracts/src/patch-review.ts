@@ -15,3 +15,7 @@ export const PatchReviewPlanSchema = z
   })
   .strict();
 export type PatchReviewPlan = z.infer<typeof PatchReviewPlanSchema>;
+export const PatchReviewScopeSchema = PatchReviewPlanSchema.omit({
+  patch: true,
+});
+export type PatchReviewScope = z.infer<typeof PatchReviewScopeSchema>;

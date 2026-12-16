@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { PatchReviewPlanSchema } from "./patch-review";
 
 export const INTELLIGENCE_SCHEMA_VERSION = "1.0" as const;
 export const IntelligenceConfidenceSchema = z.enum([
@@ -138,3 +139,155 @@ export const ImpactProposalSchema = z.object({
   changes: z.array(ProposedChangeSchema).max(50),
   unresolvedQuestions: z.array(z.string().max(500)).max(20),
 });
+
+export const AssistantIntentSchema = z.enum([
+  "CONVERSATION",
+  "GENERAL_QUESTION",
+  "PROJECT_OVERVIEW",
+  "REPOSITORY_QA",
+  "CODE_EXPLANATION",
+  "CODE_SEARCH",
+  "DEBUGGING",
+  "CODE_REVIEW",
+  "SECURITY_AUDIT",
+  "ARCHITECTURE_ANALYSIS",
+  "IMPLEMENTATION_PLANNING",
+  "CODE_MODIFICATION",
+  "COMMAND_EXECUTION",
+  "MEETING_SUMMARY",
+  "MEETING_QUESTION",
+  "MEETING_ACTION_EXTRACTION",
+  "MULTI_STEP_AGENT_TASK",
+]);
+export type AssistantIntent = z.infer<typeof AssistantIntentSchema>;
+
+export const AssistantRequestSchema = z
+  .object({
+    schemaVersion: z.literal("2.0"),
+    message: z.string().trim().min(1).max(30_000),
+    repositoryIds: z.array(z.string().uuid()).max(20).default([]),
+    previousJobId: z.string().uuid().optional(),
+    meetingSessionId: z.string().uuid().optional(),
+    approvedPatch: z
+      .object({
+        plan: PatchReviewPlanSchema,
+        digest: z.string().regex(/^[0-9a-f]{64}$/),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict();
+export type AssistantRequest = z.infer<typeof AssistantRequestSchema>;
+export const AssistantPatchPreviewRequestSchema = z
+  .object({
+    schemaVersion: z.literal("2.0"),
+    repositoryId: z.string().uuid(),
+    plan: PatchReviewPlanSchema,
+  })
+  .strict();
+export const AssistantPatchPreviewSchema =
+  AssistantPatchPreviewRequestSchema.extend({
+    digest: z.string().regex(/^[0-9a-f]{64}$/),
+  });
+
+const assistantText = z.string().trim().min(1).max(8000);
+const assistantEvidence = z.array(EvidenceReferenceSchema).max(30);
+const assistantGrounding = {
+  text: assistantText,
+  evidence: assistantEvidence,
+  confidence: IntelligenceConfidenceSchema,
+};
+export const AssistantMeetingExcerptSchema = z.object({
+  segmentId: z.string().uuid(),
+  startOffsetMs: z.number().int().nonnegative(),
+  endOffsetMs: z.number().int().nonnegative(),
+  excerpt: z.string().min(1).max(900),
+});
+export type AssistantMeetingExcerpt = z.infer<
+  typeof AssistantMeetingExcerptSchema
+>;
+export const AssistantTextOutputSchema = z.object({
+  text: assistantText,
+  evidenceIds: z.array(z.string().max(100)).max(30),
+});
+export const AssistantSingleResponseSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("conversation"), text: assistantText }),
+  z.object({ kind: z.literal("project_overview"), ...assistantGrounding }),
+  z.object({ kind: z.literal("repository_answer"), ...assistantGrounding }),
+  z.object({ kind: z.literal("investigation"), ...assistantGrounding }),
+  z.object({ kind: z.literal("code_review"), ...assistantGrounding }),
+  z.object({
+    kind: z.literal("implementation_plan"),
+    notes: z.array(EngineeringNoteSchema).max(20),
+  }),
+  z.object({ kind: z.literal("execution_required"), text: assistantText }),
+  z.object({
+    kind: z.literal("execution_result"),
+    passed: z.boolean(),
+    changed: z.array(z.string()).max(24),
+    tests: z
+      .array(
+        z.object({ test: z.string(), passed: z.boolean(), detail: z.string() }),
+      )
+      .max(8),
+    diff: z.string().max(131072),
+  }),
+  z.object({
+    kind: z.literal("meeting_answer"),
+    text: assistantText,
+    source: z.enum(["transcript", "supplied_notes"]),
+    excerpts: z.array(AssistantMeetingExcerptSchema).max(8),
+  }),
+  z.object({
+    kind: z.literal("partial"),
+    ...assistantGrounding,
+    limitation: assistantText,
+    meetingExcerpts: z.array(AssistantMeetingExcerptSchema).max(8).optional(),
+  }),
+]);
+export const AssistantResponseSchema = z.discriminatedUnion("kind", [
+  AssistantSingleResponseSchema,
+  z.object({
+    kind: z.literal("compound"),
+    replies: z.array(AssistantSingleResponseSchema).min(2).max(4),
+  }),
+]);
+export type AssistantResponse = z.infer<typeof AssistantResponseSchema>;
+export type AssistantSingleResponse = z.infer<
+  typeof AssistantSingleResponseSchema
+>;
+
+export const AssistantExecutionSchema = z.object({
+  intent: AssistantIntentSchema,
+  strategy: z.enum([
+    "conversation",
+    "overview",
+    "repository",
+    "investigation",
+    "review",
+    "planning",
+    "execution",
+    "meeting",
+  ]),
+  repositoryIds: z.array(z.string().uuid()).max(20),
+  complexity: z.enum(["simple", "standard", "complex"]),
+  planning: z.boolean(),
+  retrieval: z.enum(["none", "project_profile", "scoped_index", "transcript"]),
+  tier: z.union([z.literal(0), z.literal(1), z.literal(2), z.literal(3)]),
+  durationMs: z.number().int().nonnegative(),
+  contextTokens: z.number().int().nonnegative(),
+  modelId: z.string().optional(),
+  estimatedMemoryBytes: z.number().int().nonnegative().optional(),
+  fallback: z.string().optional(),
+  steps: z.array(AssistantIntentSchema).min(2).max(4).optional(),
+});
+export type AssistantExecution = z.infer<typeof AssistantExecutionSchema>;
+export const AssistantJobSchema = IntelligenceJobSchema.omit({
+  schemaVersion: true,
+  notes: true,
+}).extend({
+  schemaVersion: z.literal("2.0"),
+  response: AssistantResponseSchema.nullable(),
+  execution: AssistantExecutionSchema.nullable(),
+});
+export type AssistantJob = z.infer<typeof AssistantJobSchema>;

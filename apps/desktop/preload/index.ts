@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type {
   DiscussionAnalysisRequest,
+  AssistantRequest,
   ExplorerDirectoryRequest,
   ExplorerSearchRequest,
   ExplorerFileRequest,
@@ -27,6 +28,26 @@ const desktopApi = {
     ipcRenderer.invoke("desktop:intelligence-job", id),
   cancelIntelligenceJob: (id: string) =>
     ipcRenderer.invoke("desktop:cancel-intelligence-job", id),
+  submitAssistant: (input: AssistantRequest) =>
+    ipcRenderer.invoke("desktop:submit-assistant", input),
+  previewImplementation: (input: unknown) =>
+    ipcRenderer.invoke("desktop:implementation-preview", input),
+  approveImplementation: (input: unknown) =>
+    ipcRenderer.invoke("desktop:implementation-approve", input),
+  getImplementationByNote: (jobId: string, noteId: string) =>
+    ipcRenderer.invoke("desktop:implementation-by-note", jobId, noteId),
+  getImplementation: (id: string, after: number) =>
+    ipcRenderer.invoke("desktop:implementation-status", id, after),
+  cancelImplementation: (id: string) =>
+    ipcRenderer.invoke("desktop:implementation-cancel", id),
+  retryImplementation: (id: string) =>
+    ipcRenderer.invoke("desktop:implementation-retry", id),
+  previewAssistantPatch: (input: unknown) =>
+    ipcRenderer.invoke("desktop:assistant-patch-preview", input),
+  getAssistantJob: (id: string) =>
+    ipcRenderer.invoke("desktop:assistant-job", id),
+  cancelAssistantJob: (id: string) =>
+    ipcRenderer.invoke("desktop:cancel-assistant-job", id),
   getExplorerDirectory: (input: ExplorerDirectoryRequest) =>
     ipcRenderer.invoke("desktop:explorer-directory", input),
   searchExplorer: (input: ExplorerSearchRequest) =>

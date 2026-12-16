@@ -1,11 +1,15 @@
 import { randomUUID } from "node:crypto";
-import { OllamaProvider, LlamaCppProvider } from "@omi/ai-providers";
+import {
+  OllamaProvider,
+  LlamaCppProvider,
+  type InferenceProvider,
+} from "@omi/ai-providers";
 import {
   IntelligenceEngine,
   IntelligenceJobRunner,
   IntelligenceJobStore,
 } from "@omi/intelligence-engine";
-import { ResourceScheduler } from "@omi/model-runtime";
+import { profileHardware, ResourceScheduler } from "@omi/model-runtime";
 import { LocalArtifactStore } from "@omi/artifact-store";
 import {
   TranscriptionEngine,
@@ -18,15 +22,22 @@ import {
 } from "@omi/repository-engine";
 import { mapVisualTextToRepositories } from "./visual-mapping";
 import { ContextFusionEngine } from "@omi/context-fusion";
+import { PlanExecutionWorker } from "./plan-execution";
 
 export function createIntelligenceRuntime(
   databasePath = defaultRepositoryDatabasePath(),
+  overrides: {
+    provider?: InferenceProvider;
+    hardwareProfiler?: typeof profileHardware;
+    scheduler?: ResourceScheduler;
+  } = {},
 ) {
   const repositories = new RepositoryEngine({ databasePath });
   const providerId = process.env.OMI_MODEL_PROVIDER ?? "ollama";
   const allowRemote = process.env.OMI_ALLOW_REMOTE_INFERENCE === "true";
   const provider =
-    providerId === "llama-cpp"
+    overrides.provider ??
+    (providerId === "llama-cpp"
       ? new LlamaCppProvider({
           endpoint: process.env.OMI_LLAMA_CPP_ENDPOINT,
           modelId: process.env.OMI_MODEL_ID,
@@ -36,25 +47,37 @@ export function createIntelligenceRuntime(
           endpoint: process.env.OMI_OLLAMA_ENDPOINT,
           allowRemote,
           cpuOnly: process.env.OMI_FORCE_CPU === "true",
-        });
+        }));
   const reserveMb = Number.parseInt(
     process.env.OMI_MEMORY_RESERVE_MB ?? "768",
     10,
   );
-  const scheduler = new ResourceScheduler({
-    maxConcurrency: 1,
-    reservedMemoryBytes: Number.isFinite(reserveMb)
-      ? Math.max(256, reserveMb) * 1024 * 1024
-      : 768 * 1024 * 1024,
-  });
+  const scheduler =
+    overrides.scheduler ??
+    new ResourceScheduler({
+      maxConcurrency: 1,
+      reservedMemoryBytes: Number.isFinite(reserveMb)
+        ? Math.max(256, reserveMb) * 1024 * 1024
+        : 768 * 1024 * 1024,
+    });
   const intelligence = new IntelligenceEngine({
     provider,
     database: repositories.getDatabase(),
     scheduler,
     preferredModelId: process.env.OMI_MODEL_ID,
+    hardwareProfiler: overrides.hardwareProfiler,
   });
   const store = new IntelligenceJobStore(repositories.getDatabase().getDb());
   const jobs = new IntelligenceJobRunner(store, intelligence);
+  const executions = new PlanExecutionWorker({
+    database: repositories.getDatabase(),
+    jobs,
+    provider,
+    scheduler,
+    databasePath,
+    preferredModelId: process.env.OMI_MODEL_ID,
+    hardwareProfiler: overrides.hardwareProfiler,
+  });
   const fusion = new ContextFusionEngine(
     repositories.getDatabase().getDb(),
     repositories.getDatabase(),
@@ -218,11 +241,13 @@ export function createIntelligenceRuntime(
     intelligence,
     store,
     jobs,
+    executions,
     fusion,
     transcription,
     visual,
     artifactStore,
     async close() {
+      await executions.close();
       await transcription.close();
       await visual.close();
       await scheduler.dispose();
