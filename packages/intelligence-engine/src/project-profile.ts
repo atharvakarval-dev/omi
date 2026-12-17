@@ -16,21 +16,37 @@ interface DocumentRow {
   excerpt: string;
 }
 
-export function describeRepositoryLayout(database: RepositoryDatabase, repositoryIds: string[]) {
-  return repositoryIds.slice(0, 6).flatMap((id) => {
-    const repository = database.getRepository(id);
-    const internal = database.getInternalRepositoryId(id);
-    const snapshot = internal && database.getLatestSnapshotId(internal);
-    if (!repository || !snapshot) return [];
-    const top = database.listSnapshotEntries(snapshot, "", 21);
-    const list = top.slice(0, 20).flatMap((entry, index) => {
-      if (!entry.endsWith("/") || index >= 10) return [entry];
-      const children = database.listSnapshotEntries(snapshot, entry.slice(0, -1), 7);
-      return [entry, ...children.slice(0, 6).map((child) => "  " + child), ...(children.length > 6 ? ["  …"] : [])];
-    });
-    if (!list.length) return [];
-    return [`${repository.name} — indexed snapshot ${snapshot.slice(0, 8)}\n${list.join("\n")}${top.length > 20 ? "\n…" : ""}`];
-  }).join("\n\n");
+export function describeRepositoryLayout(
+  database: RepositoryDatabase,
+  repositoryIds: string[],
+) {
+  return repositoryIds
+    .slice(0, 6)
+    .flatMap((id) => {
+      const repository = database.getRepository(id);
+      const internal = database.getInternalRepositoryId(id);
+      const snapshot = internal && database.getLatestSnapshotId(internal);
+      if (!repository || !snapshot) return [];
+      const top = database.listSnapshotEntries(snapshot, "", 21);
+      const list = top.slice(0, 20).flatMap((entry, index) => {
+        if (!entry.endsWith("/") || index >= 10) return [entry];
+        const children = database.listSnapshotEntries(
+          snapshot,
+          entry.slice(0, -1),
+          7,
+        );
+        return [
+          entry,
+          ...children.slice(0, 6).map((child) => "  " + child),
+          ...(children.length > 6 ? ["  …"] : []),
+        ];
+      });
+      if (!list.length) return [];
+      return [
+        `${repository.name} — indexed snapshot ${snapshot.slice(0, 8)}\n${list.join("\n")}${top.length > 20 ? "\n…" : ""}`,
+      ];
+    })
+    .join("\n\n");
 }
 
 export function projectProfile(

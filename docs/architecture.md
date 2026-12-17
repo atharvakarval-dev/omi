@@ -26,6 +26,14 @@ The event ledger and outbox use one database transaction. The dispatcher uses le
 
 ## Local assistant v2
 
+### Pi tool sessions
+
+When a local Ollama model fits the scheduler budget, Omi uses Pi Agent Core to run its tool loop through Omi's loopback-only provider adapter. The model chooses whether to inspect directories, read indexed excerpts, search code, or use selected meeting context. Omi pins each tool session to the selected snapshots, bounds the returned data, and records tool activity with the job.
+
+Explicit implementation requests can expose a plan-proposal tool. It requires evidence read in the same session and creates a plan for approval. After approval, Pi can inspect and stage edits within the approved scope. Omi applies those edits and verifies them in the isolated checkout. Snapshot-backed overview and folder listings remain available under memory pressure.
+
+To enable native pnpm verification for TypeScript, set `OMI_TYPESCRIPT_EXECUTION_ROOT` to the trusted Omi checkout before starting the agent or Electron. This authorizes host package scripts for that checkout. The worker builds a separate checkout from the approved commit, installs its lockfile offline without install scripts, runs the affected package's checks, and retains the verified diff for review.
+
 The web and Electron composers submit messages to `/api/v2/intelligence/jobs`. The existing local SQLite job runner owns cancellation and persistence for both versions. The v1 discussion endpoint continues to accept explicit requests for implementation analysis.
 
 The assistant routes intent before repository retrieval. Greetings and snapshot-backed project overviews complete without a model. Repository questions use scoped evidence, meeting questions use selected transcript excerpts, and explicit plans use the existing planning engine. Free-form requests that cannot be classified confidently remain read-only. Follow-ups reuse context only when the preceding job has the same repository and meeting scope.

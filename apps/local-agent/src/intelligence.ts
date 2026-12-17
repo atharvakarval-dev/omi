@@ -118,6 +118,7 @@ export function createIntelligenceRuntime(
                   message: request.message,
                   previous,
                   transcript: context.transcript,
+                  allowPlanning: context.allowPlanning,
                   modelId: selected.id,
                   contextTokens,
                   signal: scheduledSignal,

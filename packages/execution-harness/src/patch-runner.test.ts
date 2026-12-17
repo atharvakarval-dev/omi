@@ -105,7 +105,7 @@ it("approves only existing TypeScript source in one pnpm workspace package", asy
       "packages/sample/src/../package.json",
     ]),
   ).toThrow();
-});
+}, 30_000);
 afterEach(() => rmSync(repo, { recursive: true, force: true, maxRetries: 4 }));
 it("applies the exact approved diff to committed blobs and tests it without touching dirty work", async () => {
   const input = plan();

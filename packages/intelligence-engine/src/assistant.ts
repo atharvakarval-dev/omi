@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
   AssistantIntentSchema,
   AssistantTextOutputSchema,
+  EngineeringNoteSchema,
   type AssistantExecution,
   type AssistantIntent,
   type AssistantActivity,
@@ -11,6 +12,7 @@ import {
   AssistantSingleResponseSchema,
   type DiscussionAnalysisRequest,
   type EvidenceReference,
+  type ProposedChange,
 } from "@omi/contracts";
 import type { GenerationRequest, ModelDescriptor } from "@omi/ai-providers";
 import type { ContextEngine } from "@omi/context-engine";
@@ -36,6 +38,7 @@ export interface AssistantContext {
   previousIntent?: AssistantIntent;
   transcript?: string;
   onActivity?: (event: AssistantActivity) => void;
+  allowPlanning?: boolean;
   meetingExcerpts?: AssistantMeetingExcerpt[];
   applyApprovedPatch?: () => Promise<
     Extract<AssistantResponse, { kind: "execution_result" }>
@@ -52,6 +55,7 @@ export type AssistantExplorer = (
   modelId: string;
   contextTokens: number;
   estimatedMemoryBytes: number;
+  proposedChanges?: ProposedChange[];
 }>;
 interface Services extends IntelligenceOptions {
   scheduler: ResourceScheduler;
@@ -238,49 +242,93 @@ export async function respondToAssistant(
       ? context.previousIntent
       : undefined;
   const explicit = routeIntent(message, Boolean(request.meetingSessionId));
-  const normalizedLayoutQuestion = message.toLowerCase().replace(/([a-z])\1+/g, "$1");
-  const layoutQuestion = /\b(?:folder|directory|workspace|repository)\b/.test(normalizedLayoutQuestion) &&
-    /\b(?:structure|layout|tree|hierarchy|organized|organised)\b/.test(normalizedLayoutQuestion);
+  const normalizedLayoutQuestion = message.toLowerCase();
+  const layoutQuestion =
+    /\b(?:folder|directory|workspace|repository)\b/.test(
+      normalizedLayoutQuestion,
+    ) &&
+    /\b(?:s+tructure|layout|tree|hierarchy|organized|organised)\b/.test(
+      normalizedLayoutQuestion,
+    );
   let explorationLimit: string | undefined;
-  const explicitAction =
+  const allowPlanning = Boolean(
     explicit &&
+    repositoryIds.length &&
     [
-      "CONVERSATION",
       "IMPLEMENTATION_PLANNING",
       "CODE_MODIFICATION",
-      "COMMAND_EXECUTION",
       "MULTI_STEP_AGENT_TASK",
-    ].includes(explicit);
-  if (services.explore && !request.approvedPatch && !explicitAction) {
+    ].includes(explicit),
+  );
+  const missingMeeting =
+    (request.meetingSessionId ||
+      /\bfrom (?:this|the) meeting\b/i.test(message)) &&
+    !context.transcript;
+  if (
+    services.explore &&
+    !request.approvedPatch &&
+    explicit !== "CONVERSATION" &&
+    explicit !== "COMMAND_EXECUTION" &&
+    !(allowPlanning && missingMeeting)
+  ) {
     try {
-      const answer = await services.explore(request, context, signal);
+      const answer = await services.explore(
+        request,
+        { ...context, allowPlanning },
+        signal,
+      );
       const chosenIntent =
         explicit ??
         (answer.evidence.length ? "REPOSITORY_QA" : "GENERAL_QUESTION");
-      const response: AssistantResponse = answer.readMeeting
+      const planned = allowPlanning && Boolean(answer.proposedChanges?.length);
+      const response: AssistantResponse = planned
         ? {
-            kind: "meeting_answer",
-            text: answer.text,
-            source: "transcript",
-            excerpts: context.meetingExcerpts ?? [],
+            kind: "implementation_plan",
+            notes: [
+              EngineeringNoteSchema.parse({
+                schemaVersion: "1.0",
+                id: randomUUID(),
+                requirementId: "agent-plan",
+                summary: answer.text.slice(0, 1000),
+                changes: answer.proposedChanges,
+                evidence: answer.evidence,
+                unresolvedQuestions: [],
+                status: "partially_verified",
+                model: {
+                  providerId: "ollama",
+                  modelId: answer.modelId,
+                  local: true,
+                  durationMs: Math.round(performance.now() - start),
+                },
+                createdAt: new Date().toISOString(),
+              }),
+            ],
           }
-        : answer.evidence.length
+        : answer.readMeeting
           ? {
-              kind:
-                chosenIntent === "PROJECT_OVERVIEW"
-                  ? "project_overview"
-                  : chosenIntent === "DEBUGGING"
-                    ? "investigation"
-                    : "repository_answer",
+              kind: "meeting_answer",
               text: answer.text,
-              evidence: answer.evidence,
-              confidence: "inferred",
+              source: "transcript",
+              excerpts: context.meetingExcerpts ?? [],
             }
-          : { kind: "conversation", text: answer.text };
+          : answer.evidence.length
+            ? {
+                kind:
+                  chosenIntent === "PROJECT_OVERVIEW"
+                    ? "project_overview"
+                    : chosenIntent === "DEBUGGING"
+                      ? "investigation"
+                      : "repository_answer",
+                text: answer.text,
+                evidence: answer.evidence,
+                confidence: "inferred",
+              }
+            : { kind: "conversation", text: answer.text };
       return {
         response,
         execution: {
           ...executionPolicy(chosenIntent, repositoryIds.length),
+          ...(planned ? { strategy: "planning" as const, planning: true } : {}),
           agentRuntime: "pi",
           retrieval: answer.readMeeting
             ? "transcript"
@@ -311,7 +359,9 @@ export async function respondToAssistant(
     );
   let intent =
     explicit ??
-    (layoutQuestion || (databaseQuestion && repositoryIds.length) ? "REPOSITORY_QA" : undefined) ??
+    (layoutQuestion || (databaseQuestion && repositoryIds.length)
+      ? "REPOSITORY_QA"
+      : undefined) ??
     (followUp ? priorReadOnly : undefined);
   if (
     !intent &&
@@ -421,8 +471,17 @@ export async function respondToAssistant(
     );
   if (layoutQuestion && policy.strategy === "repository") {
     const text = describeRepositoryLayout(services.database, repositoryIds);
-    if (text) return finish({ kind: "repository_answer", text, evidence: [], confidence: "verified" });
-    return partial("The selected repositories have no indexed paths.", "Index the selected repository to load its folder layout.");
+    if (text)
+      return finish({
+        kind: "repository_answer",
+        text,
+        evidence: [],
+        confidence: "verified",
+      });
+    return partial(
+      "The selected repositories have no indexed paths.",
+      "Index the selected repository to load its folder layout.",
+    );
   }
   if (
     policy.strategy === "overview" ||
@@ -447,6 +506,11 @@ export async function respondToAssistant(
   }
 
   if (policy.strategy === "planning") {
+    if (explorationLimit)
+      return partial(
+        "The local agent could not prepare an implementation plan.",
+        explorationLimit,
+      );
     if (!services.provider.local)
       return partial(
         "The request calls for an implementation plan.",
@@ -483,7 +547,11 @@ export async function respondToAssistant(
     if (result.deferred || !usable.length)
       return partial(
         "I found no model-generated implementation plan.",
-        result.modelReason,
+        result.deferred
+          ? "The local inference scheduler declined the plan because available memory fell below its reserve."
+          : result.modelAvailable
+            ? "The local model did not produce a plan with changes supported by indexed evidence."
+            : result.modelReason,
         result.notes.flatMap((note) => note.evidence).slice(0, 30),
       );
     return finish({ kind: "implementation_plan", notes: usable });

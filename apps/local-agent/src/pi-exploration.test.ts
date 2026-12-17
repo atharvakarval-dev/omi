@@ -74,6 +74,52 @@ it("lets Pi choose a tool, consumes its real result, and continues until an answ
       "read_file:running",
       "read_file:completed",
     ]);
+    const planned = await runPiExploration({
+      database,
+      repositoryIds: [repositoryId],
+      message: "Plan a change to the parcel scheduler",
+      allowPlanning: true,
+      modelId: "fixture",
+      contextTokens: 4096,
+      signal: new AbortController().signal,
+      onActivity: () => undefined,
+      generate: async (request) => {
+        const result = request.history
+          ?.filter((item) => item.role === "tool")
+          .at(-1);
+        if (!result)
+          return {
+            text: "",
+            toolCalls: [
+              {
+                id: "1",
+                name: "read_file",
+                arguments: { repositoryId, path: "service.toml" },
+              },
+            ],
+          };
+        if (result.tool_name === "read_file")
+          return {
+            text: "",
+            toolCalls: [
+              {
+                id: "2",
+                name: "propose_change",
+                arguments: {
+                  evidenceId: JSON.parse(result.content).id,
+                  description: "Rename the parcel scheduler label.",
+                  expectedImpact: "Clarifies its purpose.",
+                },
+              },
+            ],
+          };
+        return { text: "Proposed a label update for review.", toolCalls: [] };
+      },
+    });
+    expect(planned.proposedChanges).toMatchObject([
+      { filePath: "service.toml", operation: "modify", snapshotId },
+    ]);
+    expect(planned.edits).toEqual([]);
   } finally {
     index.close();
   }
